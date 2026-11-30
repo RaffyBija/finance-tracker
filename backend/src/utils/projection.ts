@@ -140,7 +140,8 @@ export function buildRhythmEvents(params: {
 }
 
 // Raccoglie gli eventi FUTURI della proiezione nel range: ricorrenti, pianificate
-// non pagate, sospesi (opt-in) e addebiti dei cicli carta. Fonte unica usata da
+// non pagate con un conto, sospesi e pianificate senza conto (opt-in) e addebiti
+// dei cicli carta. Fonte unica usata da
 // getProjectionSeries e dalla previsione per periodo di paga (getForecast).
 // simulated: spesa ipotetica di «Posso permettermelo?» (mai salvata).
 export type ProjectionSource = 'recurring' | 'planned' | 'cc' | 'sospeso' | 'simulated';
@@ -242,6 +243,11 @@ export async function collectProjectionEvents(params: {
       ...(scopedAccountIds ? { accountId: { in: scopedAccountIds } } : {}),
       isPaid: false,
       plannedDate: { gte: rangeStart, lte: rangeEnd },
+      // Senza conto né carta (rate a pagamento manuale): come i sospesi, contano
+      // solo su richiesta; il conto si sceglie quando si registra la rata. Gli
+      // addebiti di una carta non collegata (ccAccountId) restano. Con uno scope il
+      // filtro `in` le esclude già; senza conti (utente che non li usa) contano tutte.
+      ...(!scopedAccountIds && !withSuspended && accounts.length > 0 ? { NOT: { accountId: null, ccAccountId: null } } : {}),
     },
   });
 

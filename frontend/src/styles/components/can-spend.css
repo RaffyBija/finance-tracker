@@ -107,15 +107,6 @@
   .spend-ask { width: auto; }
 }
 
-.spend-cover {
-  margin: 0.25rem 0 0 1.5rem;
-  font-size: 0.8125rem;
-  line-height: 1.5;
-  color: #57534e;
-  font-variant-numeric: tabular-nums;
-}
-.spend-cover strong { font-weight: 600; color: #1c1917; }
-
 /* ── Righe da registro ── */
 .spend-section + .spend-section { margin-top: 1.25rem; }
 
@@ -323,7 +314,6 @@
 .dark .spend-calc dd.is-negative,
 .dark .afford-table td.is-negative { color: #f87171; }
 .dark .spend-stage,
-.dark .spend-cover,
 .dark .spend-calc > div,
 .dark .afford-head,
 .dark .afford-note,
@@ -331,7 +321,6 @@
 .dark .afford-table tbody th { color: #d6d3d1; }
 .dark .spend-stage strong,
 .dark .spend-stage-today,
-.dark .spend-cover strong,
 .dark .spend-ledger-row,
 .dark .spend-ledger-amount,
 .dark .spend-calc > div.is-start,
