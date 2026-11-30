@@ -8,6 +8,19 @@
 .spend {
   padding: 1.25rem 1.25rem 0.25rem;
 }
+@media (min-width: 900px) {
+  .spend { padding: 1.5rem 1.5rem 0.25rem; }
+}
+
+/* Titolo e periodo su una riga (vanno a capo se non c'è spazio) */
+.spend-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.125rem 1rem;
+  margin-bottom: 0.75rem;
+}
 
 .spend-title {
   margin: 0;
@@ -18,7 +31,6 @@
 }
 
 .spend-period {
-  margin-top: 0.125rem;
   font-size: 0.8125rem;
   color: #78716c;
   font-variant-numeric: tabular-nums;
@@ -34,35 +46,6 @@
   padding: 1rem 0 1.25rem;
   font-size: 0.875rem;
   color: #78716c;
-}
-
-/* ── Corpo: colonna principale + colonna "fuori dallo spendibile" ── */
-.spend-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  margin-top: 1rem;
-}
-
-.spend-aside {
-  margin-top: 1.5rem;
-  padding-top: 1rem;
-  border: 0 solid #f5f5f4;
-  border-top-width: 1px;
-}
-
-@media (min-width: 900px) {
-  .spend { padding: 1.5rem 1.5rem 0.25rem; }
-  .spend-body.has-aside {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    column-gap: 2.5rem;
-  }
-  .spend-body.has-aside .spend-aside {
-    margin-top: 0;
-    padding-top: 0;
-    padding-left: 2.5rem;
-    border-top-width: 0;
-    border-left-width: 1px;
-  }
 }
 
 /* ── Cifra ── */
@@ -94,38 +77,12 @@
   color: #1c1917;
 }
 
-/* Conti che compongono la cifra */
-.spend-accounts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 1.25rem;
-  margin-top: 0.875rem;
-  font-size: 0.8125rem;
-  color: #57534e;
-}
-.spend-accounts li {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-}
-.spend-accounts-amount {
-  font-weight: 500;
-  color: #292524;
-  font-variant-numeric: tabular-nums;
-}
-.spend-dot {
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 9999px;
-  flex-shrink: 0;
-}
-
 /* ── Esito: una riga, icona + colore sul testo (usata anche nel simulatore) ── */
 .spend-verdict {
   display: flex;
   align-items: flex-start;
   gap: 0.5rem;
-  margin-top: 1.25rem;
+  margin-top: 1rem;
   font-size: 0.9375rem;
   font-weight: 600;
   line-height: 1.4;
@@ -161,7 +118,6 @@
 
 /* ── Righe da registro ── */
 .spend-section + .spend-section { margin-top: 1.25rem; }
-.spend-main > .spend-section { margin-top: 1.5rem; }
 
 .spend-caption {
   margin: 0 0 0.25rem;
@@ -205,7 +161,15 @@
   font-variant-numeric: tabular-nums;
 }
 
-.spend-recover-name {
+.spend-note {
+  margin-top: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: #78716c;
+  font-variant-numeric: tabular-nums;
+}
+
+.spend-group-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -236,11 +200,10 @@
 }
 .spend-details > summary:hover { color: #44403c; }
 .spend-details[open] > summary { padding-bottom: 0.25rem; }
+.spend-details-badge { color: #b45309; }
+.spend-details-body { padding: 0.5rem 0 1rem; }
 
-.spend-calc {
-  max-width: 34rem;
-  padding-bottom: 1rem;
-}
+.spend-calc { max-width: 34rem; }
 .spend-calc > div {
   display: flex;
   justify-content: space-between;
@@ -341,6 +304,7 @@
 .dark .spend-title { color: #d6d3d1; }
 .dark .spend-period,
 .dark .spend-empty,
+.dark .spend-note,
 .dark .spend-caption,
 .dark .spend-ledger-meta,
 .dark .spend-details > summary,
@@ -348,7 +312,6 @@
 .dark .afford-table thead th { color: #a8a29e; }
 .dark .spend-details > summary:hover { color: #e7e5e4; }
 .dark .spend-link { color: #2dd4bf; }
-.dark .spend-aside,
 .dark .spend-calc > div.is-total,
 .dark .spend-details,
 .dark .spend-ledger > li + li,
@@ -360,7 +323,6 @@
 .dark .spend-calc dd.is-negative,
 .dark .afford-table td.is-negative { color: #f87171; }
 .dark .spend-stage,
-.dark .spend-accounts,
 .dark .spend-cover,
 .dark .spend-calc > div,
 .dark .afford-head,
@@ -369,7 +331,6 @@
 .dark .afford-table tbody th { color: #d6d3d1; }
 .dark .spend-stage strong,
 .dark .spend-stage-today,
-.dark .spend-accounts-amount,
 .dark .spend-cover strong,
 .dark .spend-ledger-row,
 .dark .spend-ledger-amount,
@@ -380,6 +341,7 @@
 .dark .afford-note.is-strong,
 .dark .afford-table td { color: #f5f5f4; }
 .dark .spend-ledger-amount.is-muted { color: #a8a29e; }
+.dark .spend-details-badge,
 .dark .spend-ledger-amount.is-warn,
 .dark .afford-note.is-warn,
 .dark .spend-verdict.is-warn    { color: #fbbf24; }
@@ -387,8 +349,3 @@
 .dark .spend-verdict.is-danger,
 .dark .afford-note.is-danger    { color: #f87171; }
 .dark .spend-verdict.is-neutral { color: #d6d3d1; }
-/* Bottoni secondari sulla card scura: il secondario di default si confonde col fondo */
-.dark .spend-ask,
-.dark .overdue-row > .btn { background-color: #44403c; color: #f5f5f4; }
-.dark .spend-ask:hover,
-.dark .overdue-row > .btn:hover { background-color: #57534e; }

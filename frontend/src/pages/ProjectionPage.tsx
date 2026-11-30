@@ -530,7 +530,7 @@ export default function ProjectionPage() {
               ? 'Non ci sono ancora abbastanza spese registrate per stimare il ritmo: inseriscilo a mano qui sotto.'
               : rhythm.basis === 'current'
                 ? `Circa ${formatCurrency(rhythm.dailyRate)} al giorno, stimato sul periodo di paga in corso (nessun periodo chiuso con dati).`
-                : `Circa ${formatCurrency(rhythm.dailyRate)} al giorno di spese variabili, mediana degli ultimi ${rhythm.periods.length} ${rhythm.periods.length === 1 ? 'periodo' : 'periodi'} di paga${rhythm.high > rhythm.low ? ` (fascia ${formatCurrency(rhythm.low)}–${formatCurrency(rhythm.high)})` : ''}.`}
+                : `Circa ${formatCurrency(rhythm.dailyRate)} al giorno di spese abituali (le categorie presenti in quasi tutti i periodi), valore tipico degli ultimi ${rhythm.periods.length} ${rhythm.periods.length === 1 ? 'periodo' : 'periodi'} di paga${rhythm.high > rhythm.low ? ` (fascia ${formatCurrency(rhythm.low)}–${formatCurrency(rhythm.high)})` : ''}.`}
             {' '}Esclusi ricorrenti, pianificate, rate, trasferimenti e addebiti carta (gli acquisti su carta contano alla data d'acquisto e confluiscono nell'addebito del ciclo).
             {selectedAccount && ` Su ${selectedAccount.name}: ${formatCurrency(rhythm.scopeDaily)} al giorno.`}
           </p>

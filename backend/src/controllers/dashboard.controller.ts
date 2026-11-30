@@ -9,7 +9,7 @@ import { expandToCategoryLines } from '../utils/categoryContributions';
 import { listOccurrenceDates, countOccurrences } from '../utils/occurrences';
 import { dayKey, buildProjectedPoints, buildRhythmEvents, collectProjectionEvents } from '../utils/projection';
 import { loadPayPeriod, serializePayPeriod, addDays, startOfDay } from '../utils/payPeriod';
-import { loadSpendingRhythm } from '../utils/spendingRhythm';
+import { loadSpendingRhythm, RHYTHM_PERIODS } from '../utils/spendingRhythm';
 import { Prisma } from '@prisma/client';
 
 type ProjectedPoint = {
@@ -391,7 +391,7 @@ export const getProjectionSeries = async (req: AuthRequest, res: Response) => {
 
     // ── Range futuro (anchor → fine) ──
     const now = new Date();
-    const payPeriod = await loadPayPeriod(userId, now);
+    const payPeriod = await loadPayPeriod(userId, now, RHYTHM_PERIODS);
     let rangeStart: Date;
     let rangeEnd: Date;
 

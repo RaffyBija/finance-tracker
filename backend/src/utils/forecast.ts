@@ -106,26 +106,6 @@ export function pickDonor<T extends { id: string; name: string; min: number }>(
 
 type CatLite = { id: string; name: string; icon: string | null; color: string | null; parentId: string | null; nature: string | null };
 
-// Spesa abituale attesa fino allo stipendio per macro-categoria DISCRETIONARY (le
-// sotto-categorie ereditano dalla macro): dove si può recuperare. Prime 3, >= 1.
-export function buildRecoverable(categoryDaily: Record<string, number>, categories: CatLite[], daysRemaining: number) {
-  const byId = new Map(categories.map((c) => [c.id, c]));
-  const byMacro = new Map<string, number>();
-  for (const [id, daily] of Object.entries(categoryDaily)) {
-    const c = byId.get(id);
-    const macro = c?.parentId ? byId.get(c.parentId) : c;
-    if (!macro || macro.nature !== 'DISCRETIONARY') continue;
-    byMacro.set(macro.id, (byMacro.get(macro.id) ?? 0) + daily * daysRemaining);
-  }
-  return Array.from(byMacro, ([id, expected]) => {
-    const m = byId.get(id)!;
-    return { categoryId: id, name: m.name, icon: m.icon, color: m.color, expected: round2(expected) };
-  })
-    .filter((r) => r.expected >= 1)
-    .sort((a, b) => b.expected - a.expected)
-    .slice(0, 3);
-}
-
 // Spesa abituale attesa fino allo stipendio in una categoria e nelle sue figlie.
 export const usualInCategory = (
   categoryDaily: Record<string, number>,

@@ -4,14 +4,14 @@ import { AuthRequest } from '../types';
 import { analyticsCache } from '../utils/analyticsCache';
 import { getAccountsWithBalances, getLiquidBalance, type AccountBalance } from '../utils/balance';
 import { loadPayPeriod, serializePayPeriod, addDays, startOfDay, daysBetween, calendarPeriods, payPeriodsForAnalysis } from '../utils/payPeriod';
-import { loadSpendingRhythm, loadClassifiedExpenses, isoDay, type SpendingRhythm } from '../utils/spendingRhythm';
+import { loadSpendingRhythm, loadClassifiedExpenses, isoDay, RHYTHM_PERIODS, type SpendingRhythm } from '../utils/spendingRhythm';
 import { buildProjectedPoints, buildRhythmEvents, collectProjectionEvents, dayKey, type FutureEvent } from '../utils/projection';
 import { cycleWindowFor, effectiveClosingDay, nextBillingDate } from '../utils/billingCycle';
 import { ACCOUNT_REQUIRED_ERROR } from '../utils/ownership';
 import { isPositiveAmount } from '../utils/queryParams';
 import {
   round2, endOfDaySeries, minOf, isNegative, firstNegative, lastOf, buildStages, spendableAt,
-  biggestExpenseLabel, buildVerdict, pickDonorByRole, buildRecoverable, usualInCategory, sumParts,
+  biggestExpenseLabel, buildVerdict, pickDonorByRole, usualInCategory, sumParts,
   type Cap, type Part, type Role,
 } from '../utils/forecast';
 
@@ -41,14 +41,23 @@ type ScopeKind = 'spendable' | 'margin' | 'savings';
 
 async function loadForecastContext(userId: string, now: Date) {
   const today = startOfDay(now);
-  const payPeriod = await loadPayPeriod(userId, now);
+  const payPeriod = await loadPayPeriod(userId, now, RHYTHM_PERIODS);
   const accounts = await getAccountsWithBalances(userId);
   const currentBalance = await getLiquidBalance(userId, accounts);
-  const rhythm = await loadSpendingRhythm(userId, payPeriod, accounts.length > 0 ? accounts.map((a) => a.id) : null, now);
+  const typical = await loadSpendingRhythm(userId, payPeriod, accounts.length > 0 ? accounts.map((a) => a.id) : null, now);
 
   // Orizzonte: oggi → vigilia dell'accredito (fine giornata); se è già passata, solo oggi.
   const eve = addDays(payPeriod.nextPayday, -1);
   const daysRemaining = Math.max(0, daysBetween(today, eve));
+  // Fino allo stipendio si spende quanto RESTA delle spese di sempre (solito − già
+  // speso), spalmato sui giorni rimasti; la fascia alta in proporzione.
+  const rhythm: SpendingRhythm = typical.usual && daysRemaining > 0
+    ? {
+        ...typical,
+        dailyRate: typical.usual.remaining / daysRemaining,
+        high: typical.dailyRate > 0 ? (typical.usual.remaining / daysRemaining) * (typical.high / typical.dailyRate) : 0,
+      }
+    : typical;
   const rangeStart = today;
   const rangeEnd = new Date(Math.max(eve.getTime(), today.getTime()));
   rangeEnd.setHours(23, 59, 59, 999);
@@ -318,11 +327,6 @@ export const getForecast = async (req: AuthRequest, res: Response) => {
     }
 
 
-    const categories = await prisma.category.findMany({
-      where: { userId },
-      select: { id: true, name: true, icon: true, color: true, parentId: true, nature: true },
-    });
-
     const result = {
       payPeriod: serializePayPeriod(ctx.payPeriod, now),
       eveDate: ctx.eveDate,
@@ -341,6 +345,7 @@ export const getForecast = async (req: AuthRequest, res: Response) => {
         periods: rhythm.periods,
         current: rhythm.current,
         topCategories: rhythm.topCategories,
+        usual: rhythm.usual,
         remaining: round2(sp.rhythmTotal),
       },
       atEve: {
@@ -349,7 +354,6 @@ export const getForecast = async (req: AuthRequest, res: Response) => {
       },
       stages: buildStages(sp.standard),
       verdict,
-      recoverable: buildRecoverable(rhythm.categoryDaily, categories, daysRemaining),
       margin,
       savings,
       cover,
@@ -395,7 +399,7 @@ export const simulateForecast = async (req: AuthRequest, res: Response) => {
 
     const category = await prisma.category.findFirst({
       where: { id: categoryId, userId, type: 'EXPENSE' },
-      select: { id: true, name: true },
+      select: { id: true, name: true, parentId: true },
     });
     if (!category) return res.status(400).json({ error: 'Categoria non valida' });
 
@@ -414,7 +418,11 @@ export const simulateForecast = async (req: AuthRequest, res: Response) => {
     const { rhythm, daysRemaining, groups } = ctx;
     const usualEstimable = rhythm.basis !== 'none';
     const children = await prisma.category.findMany({ where: { userId, parentId: category.id }, select: { id: true } });
-    const usual = usualInCategory(rhythm.categoryDaily, [category.id, ...children.map((c) => c.id)], daysRemaining);
+    // Con le spese di sempre: quanto resta del solito nella macro della categoria.
+    const usualGroup = rhythm.usual?.groups.find((g) => g.id === (category.parentId ?? category.id)) ?? null;
+    const usual = rhythm.usual
+      ? usualGroup?.remaining ?? 0
+      : usualInCategory(rhythm.categoryDaily, [category.id, ...children.map((c) => c.id)], daysRemaining);
 
     let rates: Rates = rhythm;
     if (replacesUsual && daysRemaining > 0) {
@@ -535,6 +543,7 @@ export const simulateForecast = async (req: AuthRequest, res: Response) => {
       accountIssue,
       otherShortfall,
       usualInCategory: usual,
+      usualGroupName: usualGroup?.name ?? category.name,
     });
   } catch (error) {
     console.error('Simulate forecast error:', error);

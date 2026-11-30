@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('../../utils/prisma', () => ({ default: {} }));
 
 import { buildProjectedPoints } from '../../utils/projection';
-import { endOfDaySeries, buildStages, buildVerdict, buildRecoverable, pickDonor, pickDonorByRole, sumParts, round2, type Cap } from '../../utils/forecast';
+import { endOfDaySeries, buildStages, buildVerdict, pickDonor, pickDonorByRole, sumParts, round2, type Cap } from '../../utils/forecast';
 
 type Ev = { date: Date; amount: number; type: 'INCOME' | 'EXPENSE'; label?: string };
 const day = (n: number) => new Date(2026, 10, n);
@@ -55,16 +55,6 @@ describe('buildVerdict', () => {
       .toMatchObject({ state: 'tight', shortfall: 0, surplus: 500 });
     expect(buildVerdict({ standard: ok, withRhythm: ok, high: ok, basis: 'current', labelFor }))
       .toEqual({ state: 'ok', shortfall: 0, redDate: null, surplus: 500, blockingLabel: null });
-  });
-});
-
-describe('buildRecoverable', () => {
-  const c = (id: string, parentId: string | null, nature: string | null) => ({ id, name: id, icon: null, color: null, parentId, nature });
-  it('aggrega per macro DISCRETIONARY, esclude essenziali/null/< 1, prime 3', () => {
-    const cats = [c('svago', null, 'DISCRETIONARY'), c('cinema', 'svago', null), c('casa', null, 'ESSENTIAL'),
-      c('altro', null, null), c('a', null, 'DISCRETIONARY'), c('b', null, 'DISCRETIONARY'), c('d', null, 'DISCRETIONARY')];
-    const r = buildRecoverable({ svago: 1, cinema: 2, casa: 10, altro: 10, a: 2, b: 0.5, d: 0.01, uncategorized: 9 }, cats, 10);
-    expect(r.map((x) => [x.categoryId, x.expected])).toEqual([['svago', 30], ['a', 20], ['b', 5]]);
   });
 });
 

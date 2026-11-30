@@ -13,8 +13,13 @@ import { addDays, daysBetween, startOfDay, type PayPeriodInfo, type PeriodRange 
 //       (fromPlannedId, più un ripiego euristico per lo storico senza collegamento);
 //     • la categoria di sistema "Pagamento Carta" (addebito aggregato del ciclo:
 //       le spese vere sono già contate come acquisti sulla carta).
-//   Il tasso è la MEDIANA dei tassi giornalieri dei periodi (robusta a un periodo
-//   eccezionale); la fascia è [min, max] dei periodi.
+//   Contano solo le «spese di sempre»: le macro-categorie presenti in tutti i
+//   periodi tranne al massimo uno (con almeno 3 periodi). Il resto è una tantum
+//   (regali, giroconti a persone, viaggi): non si stima, si mostra a parte.
+//   Il tasso è la SOMMA delle mediane giornaliere dei gruppi (sui dati reali più
+//   vicina al consuntivo della mediana del totale); la fascia è [min, max] dei
+//   periodi. Nel periodo in corso, per gruppo: solito − già speso (mai sotto
+//   zero) = quanto resta da spendere fino allo stipendio.
 
 export interface RhythmLine {
   date: Date;
@@ -24,6 +29,18 @@ export interface RhythmLine {
   categoryName: string;
   color: string | null;
   icon: string | null;
+  // Macro-categoria (la categoria stessa se è già una macro). Assente: si usa la categoria.
+  macro?: { id: string; name: string; color: string | null; icon: string | null };
+}
+
+export interface UsualGroup {
+  id: string;
+  name: string;
+  color: string | null;
+  icon: string | null;
+  usual: number;     // di solito in un periodo lungo come quello in corso
+  spent: number;     // già speso nel periodo in corso
+  remaining: number; // max(0, usual − spent)
 }
 
 export interface RhythmPeriodStat {
@@ -56,6 +73,12 @@ export interface SpendingRhythm {
   // Spesa variabile al giorno per OGNI categoria (chiave categoryId, 'uncategorized'
   // per le righe senza categoria), non arrotondata.
   categoryDaily: Record<string, number>;
+  // Spese di sempre del periodo in corso (solo con basis 'periods').
+  usual: {
+    groups: UsualGroup[];  // per residuo decrescente
+    remaining: number;     // somma dei residui
+    oneOffSpent: number;   // già speso nel periodo fuori dalle spese di sempre
+  } | null;
 }
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
@@ -77,6 +100,12 @@ export const median = (values: number[]): number => {
 // fare da base (usato solo se non esiste nessun periodo chiuso con dati).
 const MIN_CURRENT_DAYS = 7;
 const TOP_CATEGORIES = 5;
+// Periodi di storico per le spese di sempre (da passare a loadPayPeriod).
+export const RHYTHM_PERIODS = 6;
+const MIN_USUAL_PERIODS = 3;
+
+const groupOf = (l: RhythmLine) =>
+  l.macro ?? { id: l.categoryId ?? 'uncategorized', name: l.categoryName, color: l.color, icon: l.icon };
 
 // Funzione PURA (testabile).
 //   lines         : righe di spesa variabile (già filtrate), anche fuori dai periodi.
@@ -86,11 +115,13 @@ const TOP_CATEGORIES = 5;
 //                   contiene almeno uno: un periodo "vuoto" perché l'app non era
 //                   usata abbasserebbe falsamente il ritmo.
 export function estimateRhythm(
-  lines: RhythmLine[],
+  allLines: RhythmLine[],
   periods: PeriodRange[],
   activityDates: Date[],
   currentStart: Date,
   now: Date,
+  // Inizio del prossimo periodo (stipendio): dà la durata del periodo in corso.
+  currentEnd?: Date,
 ): SpendingRhythm {
   const today = startOfDay(now);
   const inRange = (l: { date: Date }, start: Date, endExcl: Date) => l.date >= start && l.date < endExcl;
@@ -99,6 +130,20 @@ export function estimateRhythm(
   const valid = firstActivity
     ? periods.filter((p) => p.start >= startOfDay(firstActivity) && activityDates.some((d) => inRange({ date: d }, p.start, p.end)))
     : [];
+  const inPeriod = (p: PeriodRange) => allLines.filter((l) => inRange(l, p.start, p.end));
+
+  // Gruppi «di sempre»: presenti in tutti i periodi validi tranne al massimo uno.
+  // Con pochi periodi non si distingue: conta tutto.
+  let usualIds: Set<string> | null = null;
+  if (valid.length >= MIN_USUAL_PERIODS) {
+    const seen = new Map<string, number>();
+    for (const p of valid) {
+      for (const id of new Set(inPeriod(p).map((l) => groupOf(l).id))) seen.set(id, (seen.get(id) ?? 0) + 1);
+    }
+    usualIds = new Set([...seen].filter(([, n]) => n >= valid.length - 1).map(([id]) => id));
+  }
+  const lines = usualIds ? allLines.filter((l) => usualIds!.has(groupOf(l).id)) : allLines;
+
   const periodStats: RhythmPeriodStat[] = valid.map((p) => {
     const days = Math.max(1, daysBetween(p.start, p.end));
     const spent = lines.filter((l) => inRange(l, p.start, p.end)).reduce((s, l) => s + l.amount, 0);
@@ -121,12 +166,39 @@ export function estimateRhythm(
   let high: number;
   let baseLines: RhythmLine[];
 
+  let usual: SpendingRhythm['usual'] = null;
+
   if (periodStats.length > 0) {
     basis = 'periods';
     const rates = periodStats.map((p) => p.spent / p.days);
-    dailyRate = median(rates);
-    low = Math.min(...rates);
-    high = Math.max(...rates);
+    const groups = new Map<string, ReturnType<typeof groupOf>>();
+    for (const p of valid) for (const l of inPeriod(p)) if (!usualIds || usualIds.has(groupOf(l).id)) groups.set(groupOf(l).id, groupOf(l));
+    const groupDaily = new Map([...groups.keys()].map((id) => [
+      id,
+      median(valid.map((p, i) => inPeriod(p).filter((l) => groupOf(l).id === id).reduce((s, l) => s + l.amount, 0) / periodStats[i].days)),
+    ]));
+    dailyRate = [...groupDaily.values()].reduce((s, v) => s + v, 0);
+    // La somma delle mediane può uscire dalla fascia dei periodi: la fascia la contiene.
+    low = Math.min(...rates, dailyRate);
+    high = Math.max(...rates, dailyRate);
+
+    const periodDays = currentEnd
+      ? Math.max(1, daysBetween(currentStart, currentEnd))
+      : Math.round(median(periodStats.map((p) => p.days)));
+    const usualGroups: UsualGroup[] = [...groups.values()]
+      .map((g) => {
+        const u = groupDaily.get(g.id)! * periodDays;
+        const spent = lines.filter((l) => groupOf(l).id === g.id && inRange(l, currentStart, tomorrow)).reduce((s, l) => s + l.amount, 0);
+        return { ...g, usual: round2(u), spent: round2(spent), remaining: round2(Math.max(0, u - spent)) };
+      })
+      .filter((g) => g.usual >= 1)
+      .sort((a, b) => b.remaining - a.remaining || b.usual - a.usual);
+    const allSpentNow = allLines.filter((l) => inRange(l, currentStart, tomorrow)).reduce((s, l) => s + l.amount, 0);
+    usual = {
+      groups: usualGroups,
+      remaining: round2(usualGroups.reduce((s, g) => s + g.remaining, 0)),
+      oneOffSpent: round2(allSpentNow - currentSpent),
+    };
     const first = valid[0].start;
     const last = valid[valid.length - 1].end;
     baseLines = lines.filter((l) => inRange(l, first, last));
@@ -188,6 +260,7 @@ export function estimateRhythm(
     shareByAccount,
     topCategories,
     categoryDaily,
+    usual,
   };
 }
 
@@ -222,7 +295,7 @@ export async function loadClassifiedExpenses(
   // conto restano fuori di proposito: come in getLiquidBalance/bankAccountScope.
   accountIds: string[] | null,
 ): Promise<ClassifiedExpenseLine[]> {
-  const [txns, paidPlanned, plans] = await Promise.all([
+  const [txns, paidPlanned, plans, categories] = await Promise.all([
     prisma.transaction.findMany({
       where: {
         userId,
@@ -245,7 +318,14 @@ export async function loadClassifiedExpenses(
       select: { amount: true, description: true, plannedDate: true },
     }),
     prisma.installmentPlan.findMany({ where: { userId }, select: { title: true } }),
+    prisma.category.findMany({ where: { userId }, select: { id: true, name: true, color: true, icon: true, parentId: true } }),
   ]);
+  const catById = new Map(categories.map((c) => [c.id, c]));
+  const macroOf = (id: string | null) => {
+    const c = id ? catById.get(id) : undefined;
+    const m = c?.parentId ? catById.get(c.parentId) ?? c : c;
+    return m ? { id: m.id, name: m.name, color: m.color, icon: m.icon } : undefined;
+  };
 
   // Ripiego per lo storico precedente a fromPlannedId.
   const isLegacyPlanned = (t: { amount: unknown; description: string | null; date: Date }) => {
@@ -278,6 +358,7 @@ export async function loadClassifiedExpenses(
         categoryName: line.category?.name || 'Senza categoria',
         color: line.category?.color ?? null,
         icon: line.category?.icon ?? null,
+        macro: macroOf(line.categoryId ?? null),
       });
     }
   }
@@ -305,5 +386,5 @@ export async function loadSpendingRhythm(
 
   // Il primo movimento assoluto (anche fuori finestra) marca l'inizio dei dati.
   const activityDates = [...(firstTxn ? [firstTxn.date] : []), ...activity.map((t) => t.date)];
-  return estimateRhythm(lines, payPeriod.completedPeriods, activityDates, payPeriod.start, now);
+  return estimateRhythm(lines, payPeriod.completedPeriods, activityDates, payPeriod.start, now, payPeriod.nextPayday);
 }
