@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { scaleCaps, budgetPace, budgetStatus, toLocalDateString, planBudgets, budgetLeft, budgetFormChanged } from '../../utils/budget';
+import { scaleCaps, budgetPace, budgetStatus, toLocalDateString, planBudgets, budgetLeft, budgetFormChanged, exceededBudgets } from '../../utils/budget';
 import type { Budget } from '../../types';
 
 const base = { id: '1', name: 'b', amount: 100, period: 'MONTHLY', rollover: 'NONE' } as Budget;
@@ -104,5 +104,23 @@ describe('budgetFormChanged', () => {
   });
   it('ignora spazi attorno al nome', () => {
     expect(budgetFormChanged({ ...same, name: ' Spesa ' }, saved)).toBe(false);
+  });
+});
+
+describe('exceededBudgets', () => {
+  const budget = {
+    id: 'b1', name: 'Svago', categoryId: 'macro', status: 'active', amount: 100, spent: 80,
+    periodStart: '2026-11-23T00:00:00.000Z', periodEnd: '2026-12-22T23:59:59.999Z',
+  } as unknown as Parameters<typeof exceededBudgets>[0][number];
+  const child = { id: 'child', parentId: 'macro' };
+
+  it('vale anche per il budget della macro, con l\'eccedenza', () => {
+    expect(exceededBudgets([budget], child, '2026-12-22', 50)).toEqual([{ id: 'b1', name: 'Svago', over: 30 }]);
+  });
+
+  it('tace se sta nel tetto, fuori periodo o su un\'altra categoria', () => {
+    expect(exceededBudgets([budget], child, '2026-12-01', 20)).toEqual([]);
+    expect(exceededBudgets([budget], child, '2026-12-23', 50)).toEqual([]);
+    expect(exceededBudgets([budget], { id: 'altro' }, '2026-12-01', 50)).toEqual([]);
   });
 });

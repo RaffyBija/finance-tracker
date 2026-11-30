@@ -136,7 +136,8 @@ export function buildRhythmEvents(params: {
 // Raccoglie gli eventi FUTURI della proiezione nel range: ricorrenti, pianificate
 // non pagate, sospesi (opt-in) e addebiti dei cicli carta. Fonte unica usata da
 // getProjectionSeries e dalla previsione per periodo di paga (getForecast).
-export type ProjectionSource = 'recurring' | 'planned' | 'cc' | 'sospeso';
+// simulated: spesa ipotetica di «Posso permettermelo?» (mai salvata).
+export type ProjectionSource = 'recurring' | 'planned' | 'cc' | 'sospeso' | 'simulated';
 // accountId: conto dell'evento (per filtri multi-conto, es. proposte budget).
 // settlement: pianificata di addebito di un ciclo carta (ccAccountId valorizzato):
 //   è il pagamento di acquisti già fatti, non una spesa nuova "per competenza".
@@ -159,8 +160,11 @@ export async function collectProjectionEvents(params: {
   rangeEnd: Date;
   withSuspended: boolean;
   now: Date;
+  // Spesa ipotetica: segue la stessa strada degli eventi veri (conto BANK → uscita,
+  // carta → ciclo e addebito), solo se il suo conto è nello scope.
+  simulated?: { date: Date; amount: number; accountId: string | null; label: string };
 }) {
-  const { userId, accounts, scopeId, rangeStart, rangeEnd, withSuspended, now } = params;
+  const { userId, accounts, scopeId, rangeStart, rangeEnd, withSuspended, now, simulated } = params;
   // Vista per-conto: includiamo anche le CC collegate a QUESTO conto (linkedAccountId).
   // Isolare una CC dal proprio ciclo di fatturazione non ha senso (il suo saldo da
   // sola non è significativo) — il ciclo va sempre visto insieme al conto su cui si
@@ -276,6 +280,15 @@ export async function collectProjectionEvents(params: {
       if (s.type === 'INCOME') projectedIncome  += amount;
       else                     projectedExpense += amount;
       events.push({ date: rangeStart, label: s.description, amount, type: s.type as 'INCOME' | 'EXPENSE', source: 'sospeso', accountId: s.accountId });
+    }
+  }
+
+  if (simulated && (!scopedAccountIds || (simulated.accountId && scopedAccountIds.includes(simulated.accountId)))) {
+    if (simulated.accountId && ccIds.has(simulated.accountId)) {
+      ccEvents.push({ cardId: simulated.accountId, date: simulated.date, signed: simulated.amount });
+    } else {
+      projectedExpense += simulated.amount;
+      events.push({ date: simulated.date, label: simulated.label, amount: simulated.amount, type: 'EXPENSE', source: 'simulated', accountId: simulated.accountId });
     }
   }
 

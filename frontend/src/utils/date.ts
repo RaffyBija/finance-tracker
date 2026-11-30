@@ -77,6 +77,17 @@ const toYmd = (dt: Date): string => {
   return `${y}-${m}-${day}`;
 };
 
+// 7 dic — da una stringa 'yyyy-MM-dd' delle API, letta come giorno locale.
+export const formatApiDay = (ymd: string): string =>
+  format(parseLocalYmd(ymd.slice(0, 10)), 'd MMM', { locale: LOCALE });
+
+// "al 9 dic", ma "all'8 dic", "dall'11 dic", "l'1 dic": elisione davanti a 1, 8 e 11.
+const ELIDED = { il: "l'", al: "all'", dal: "dall'" } as const;
+export const withArticle = (article: keyof typeof ELIDED, ymd: string): string => {
+  const elide = [1, 8, 11].includes(parseLocalYmd(ymd.slice(0, 10)).getDate());
+  return `${elide ? ELIDED[article] : `${article} `}${formatApiDay(ymd)}`;
+};
+
 // Indice ISO del giorno della settimana: 0 = lunedì … 6 = domenica.
 export const isoWeekdayIndex = (d: string | Date): number =>
   (parseLocalYmd(d).getDay() + 6) % 7;

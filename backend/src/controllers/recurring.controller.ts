@@ -6,9 +6,9 @@ import { accountBelongsToUser, userHasAccounts, ACCOUNT_REQUIRED_ERROR } from '.
 import { reconcileCcChanges, debtContribution } from '../utils/billingCycle';
 import { Prisma } from '@prisma/client';
 import { refreshVariableEstimates } from '../utils/variableAmount';
+import { isPositiveAmount } from '../utils/queryParams';
 
 // Importo confermato: positivo ed entro Decimal(10,2); salvato arrotondato al centesimo.
-const isPositiveAmount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && Math.round(v * 100) > 0 && Math.round(v * 100) < 1e10;
 const toCents = (v: number) => new Prisma.Decimal(Math.round(v * 100) / 100);
 
 // Voce del promemoria: la ricorrente arricchita con scadenza e ritardo.

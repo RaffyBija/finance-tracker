@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { analyticsAPI } from '../api/analytics';
+import type { ForecastSimulationInput } from '../types';
 
 // Chiavi sotto ['dashboard'] così le mutation che già invalidano la dashboard
 // (transazioni, ricorrenti, pianificate, rate) aggiornano anche stima e periodo.
@@ -10,6 +11,25 @@ export const useForecast = () => {
     queryFn: analyticsAPI.getForecast,
     staleTime: 0,
     refetchOnMount: true,
+  });
+};
+
+// Simulazione "Posso permettermelo?": sotto ['dashboard'] così le mutation la
+// invalidano. Mentre ricalcola, il risultato precedente resta disponibile solo se è
+// della stessa categoria (serve a non far sparire la checkbox delle solite uscite).
+export const useForecastSimulation = (params: ForecastSimulationInput | null) => {
+  return useQuery({
+    queryKey: ['dashboard', 'forecast', 'simulate', params],
+    queryFn: () => analyticsAPI.simulateForecast(params!),
+    enabled: !!params,
+    staleTime: 0,
+    refetchOnMount: true,
+    gcTime: 0,
+    retry: false,
+    placeholderData: (prev, prevQuery) => {
+      const prevParams = prevQuery?.queryKey[3] as ForecastSimulationInput | null | undefined;
+      return prevParams && prevParams.categoryId === params?.categoryId ? prev : undefined;
+    },
   });
 };
 
