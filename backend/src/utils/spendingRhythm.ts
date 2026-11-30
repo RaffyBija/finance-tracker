@@ -13,9 +13,11 @@ import { addDays, daysBetween, startOfDay, type PayPeriodInfo, type PeriodRange 
 //       (fromPlannedId, più un ripiego euristico per lo storico senza collegamento);
 //     • la categoria di sistema "Pagamento Carta" (addebito aggregato del ciclo:
 //       le spese vere sono già contate come acquisti sulla carta).
-//   Contano solo le «spese di sempre»: le macro-categorie presenti in tutti i
-//   periodi tranne al massimo uno (con almeno 3 periodi). Il resto è una tantum
-//   (regali, giroconti a persone, viaggi): non si stima, si mostra a parte.
+//   Contano solo le «spese di sempre»: le categorie (sotto-categorie, non macro:
+//   una macro mescola spese abituali e occasionali) presenti in tutti i periodi
+//   tranne al massimo uno (con almeno 3 periodi). Regali e viaggi predefiniti non
+//   lo sono mai. Il resto è una tantum (giroconti a persone, eventi): non si
+//   stima, si mostra a parte.
 //   Il tasso è la SOMMA delle mediane giornaliere dei gruppi (sui dati reali più
 //   vicina al consuntivo della mediana del totale); la fascia è [min, max] dei
 //   periodi. Nel periodo in corso, per gruppo: solito − già speso (mai sotto
@@ -29,8 +31,8 @@ export interface RhythmLine {
   categoryName: string;
   color: string | null;
   icon: string | null;
-  // Macro-categoria (la categoria stessa se è già una macro). Assente: si usa la categoria.
-  macro?: { id: string; name: string; color: string | null; icon: string | null };
+  // Categoria occasionale per natura (regali, viaggi): mai tra le spese di sempre.
+  occasional?: boolean;
 }
 
 export interface UsualGroup {
@@ -104,8 +106,10 @@ const TOP_CATEGORIES = 5;
 export const RHYTHM_PERIODS = 6;
 const MIN_USUAL_PERIODS = 3;
 
-const groupOf = (l: RhythmLine) =>
-  l.macro ?? { id: l.categoryId ?? 'uncategorized', name: l.categoryName, color: l.color, icon: l.icon };
+const groupOf = (l: RhythmLine) => ({ id: l.categoryId ?? 'uncategorized', name: l.categoryName, color: l.color, icon: l.icon });
+
+// Categorie predefinite mai abituali (templateKey di utils/defaultCategories.ts).
+export const OCCASIONAL_TEMPLATE_KEYS = new Set(['expense.family.gifts', 'expense.leisure.travel']);
 
 // Funzione PURA (testabile).
 //   lines         : righe di spesa variabile (già filtrate), anche fuori dai periodi.
@@ -138,11 +142,11 @@ export function estimateRhythm(
   if (valid.length >= MIN_USUAL_PERIODS) {
     const seen = new Map<string, number>();
     for (const p of valid) {
-      for (const id of new Set(inPeriod(p).map((l) => groupOf(l).id))) seen.set(id, (seen.get(id) ?? 0) + 1);
+      for (const id of new Set(inPeriod(p).filter((l) => !l.occasional).map((l) => groupOf(l).id))) seen.set(id, (seen.get(id) ?? 0) + 1);
     }
     usualIds = new Set([...seen].filter(([, n]) => n >= valid.length - 1).map(([id]) => id));
   }
-  const lines = usualIds ? allLines.filter((l) => usualIds!.has(groupOf(l).id)) : allLines;
+  const lines = allLines.filter((l) => !l.occasional && (!usualIds || usualIds.has(groupOf(l).id)));
 
   const periodStats: RhythmPeriodStat[] = valid.map((p) => {
     const days = Math.max(1, daysBetween(p.start, p.end));
@@ -172,7 +176,7 @@ export function estimateRhythm(
     basis = 'periods';
     const rates = periodStats.map((p) => p.spent / p.days);
     const groups = new Map<string, ReturnType<typeof groupOf>>();
-    for (const p of valid) for (const l of inPeriod(p)) if (!usualIds || usualIds.has(groupOf(l).id)) groups.set(groupOf(l).id, groupOf(l));
+    for (const p of valid) for (const l of inPeriod(p)) if (!l.occasional && (!usualIds || usualIds.has(groupOf(l).id))) groups.set(groupOf(l).id, groupOf(l));
     const groupDaily = new Map([...groups.keys()].map((id) => [
       id,
       median(valid.map((p, i) => inPeriod(p).filter((l) => groupOf(l).id === id).reduce((s, l) => s + l.amount, 0) / periodStats[i].days)),
@@ -318,14 +322,9 @@ export async function loadClassifiedExpenses(
       select: { amount: true, description: true, plannedDate: true },
     }),
     prisma.installmentPlan.findMany({ where: { userId }, select: { title: true } }),
-    prisma.category.findMany({ where: { userId }, select: { id: true, name: true, color: true, icon: true, parentId: true } }),
+    prisma.category.findMany({ where: { userId, templateKey: { in: [...OCCASIONAL_TEMPLATE_KEYS] } }, select: { id: true } }),
   ]);
-  const catById = new Map(categories.map((c) => [c.id, c]));
-  const macroOf = (id: string | null) => {
-    const c = id ? catById.get(id) : undefined;
-    const m = c?.parentId ? catById.get(c.parentId) ?? c : c;
-    return m ? { id: m.id, name: m.name, color: m.color, icon: m.icon } : undefined;
-  };
+  const occasionalIds = new Set(categories.map((c) => c.id));
 
   // Ripiego per lo storico precedente a fromPlannedId.
   const isLegacyPlanned = (t: { amount: unknown; description: string | null; date: Date }) => {
@@ -358,7 +357,7 @@ export async function loadClassifiedExpenses(
         categoryName: line.category?.name || 'Senza categoria',
         color: line.category?.color ?? null,
         icon: line.category?.icon ?? null,
-        macro: macroOf(line.categoryId ?? null),
+        occasional: !!line.categoryId && occasionalIds.has(line.categoryId),
       });
     }
   }
