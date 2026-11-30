@@ -54,6 +54,9 @@ model Account {
   color           String      @default("#0d9488")
   icon            String?
   isDefault       Boolean     @default(false)
+  // Uso del conto (solo BANK; le carte seguono il conto collegato): decide in
+  // quale gruppo della stima «Puoi spendere» finisce. Indipendente da isDefault.
+  role            AccountRole @default(INCOME_BILLS)
   openingBalance  Decimal     @default(0) @db.Decimal(10, 2)
 
   // Solo CREDIT_CARD
@@ -88,6 +91,12 @@ model Account {
 enum AccountType {
   BANK
   CREDIT_CARD
+}
+
+enum AccountRole {
+  INCOME_BILLS
+  SPENDING
+  SAVINGS
 }
 
 model Category {

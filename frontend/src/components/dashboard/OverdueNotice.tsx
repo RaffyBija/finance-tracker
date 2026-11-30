@@ -1,7 +1,8 @@
 import { useDueReview } from '../due/DueReviewProvider';
 import { useOverdueEntries } from '../../hooks/useOverdueEntries';
 
-// Avviso con "Registra" (apre il popup delle scadenze, sopra a un eventuale modale).
+// Riga "scadenze arretrate" con "Registra" (apre il popup delle scadenze, sopra a un
+// eventuale modale).
 export default function OverdueNotice() {
   const overdue = useOverdueEntries();
   const { openDueEntries } = useDueReview();
@@ -9,11 +10,11 @@ export default function OverdueNotice() {
   if (overdue.length === 0) return null;
 
   return (
-    <div className="forecast-banner is-warn forecast-overdue">
-      <span>
+    <div className="overdue-row">
+      <span className="overdue-row-text">
         {overdue.length === 1
-          ? 'Hai 1 scadenza arretrata da registrare: questo calcolo non la include.'
-          : `Hai ${overdue.length} scadenze arretrate da registrare: questo calcolo non le include.`}
+          ? '1 scadenza arretrata, non inclusa nel calcolo'
+          : `${overdue.length} scadenze arretrate, non incluse nel calcolo`}
       </span>
       <button
         type="button"

@@ -187,3 +187,45 @@ describe('setDefaultAccount', () => {
     expect(p.account.update).toHaveBeenCalledWith({ where: { id: 'a1' }, data: { isDefault: true } });
   });
 });
+
+describe('Uso del conto (role)', () => {
+  const req = (body: any, id?: string) => ({ userId: 'u1', body, params: { id } } as any);
+
+  it('create: salva il ruolo di un BANK, 400 se non valido', async () => {
+    let res = mockRes();
+    await createAccount(req({ name: 'PostePay', type: 'BANK', role: 'SPENDING' }), res);
+    expect(p.account.create.mock.calls[0][0].data.role).toBe('SPENDING');
+
+    for (const role of ['spending', null, 3]) {
+      res = mockRes();
+      await createAccount(req({ name: 'X', type: 'BANK', role }), res);
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.json).toHaveBeenCalledWith({ error: 'Uso del conto non valido' });
+    }
+    expect(p.account.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('create: senza ruolo lascia il default del DB; per le carte il ruolo si ignora', async () => {
+    await createAccount(req({ name: 'Intesa', type: 'BANK' }), mockRes());
+    expect(p.account.create.mock.calls[0][0].data).not.toHaveProperty('role');
+    const res = mockRes();
+    await createAccount(req({ name: 'Carta', type: 'CREDIT_CARD', role: 'BOH' }), res);
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(p.account.create.mock.calls[1][0].data).not.toHaveProperty('role');
+  });
+
+  it('update: cambia il ruolo di un BANK, 400 se non valido, ignorato per le carte', async () => {
+    p.account.findFirst.mockResolvedValue({ id: 'a', name: 'Intesa', type: 'BANK' });
+    await updateAccount(req({ role: 'SAVINGS' }, 'a'), mockRes());
+    expect(p.account.update.mock.calls[0][0].data.role).toBe('SAVINGS');
+
+    const bad = mockRes();
+    await updateAccount(req({ role: 'X' }, 'a'), bad);
+    expect(bad.status).toHaveBeenCalledWith(400);
+    expect(bad.json).toHaveBeenCalledWith({ error: 'Uso del conto non valido' });
+
+    p.account.findFirst.mockResolvedValue({ id: 'c', name: 'Carta', type: 'CREDIT_CARD' });
+    await updateAccount(req({ role: 'X' }, 'c'), mockRes());
+    expect(p.account.update.mock.calls[1][0].data).not.toHaveProperty('role');
+  });
+});

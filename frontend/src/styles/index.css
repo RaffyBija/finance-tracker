@@ -11,6 +11,7 @@
 @import './components/guide.css';
 @import './components/settings.css';
 @import './components/dashboard-widgets.css';
+@import './components/can-spend.css';
 @import './components/patrimonio.css';
 @import './components/analysis.css';
 @import './components/categories.css';

@@ -4,7 +4,8 @@ import { broadcastInvalidation } from '../utils/syncChannel';
 import { withBudgetKeys } from '../utils/queryKeys';
 import type { CreateAccountDTO, UpdateAccountDTO } from '../types';
 
-const ACCOUNT_KEYS = withBudgetKeys(['accounts']);
+// 'dashboard': saldo, ruolo e collegamenti dei conti cambiano la stima "Puoi spendere".
+const ACCOUNT_KEYS = withBudgetKeys(['accounts', 'dashboard']);
 const ACCOUNT_DELETE_KEYS = withBudgetKeys(['accounts', 'transactions', 'dashboard', 'planned', 'recurring', 'calendar', 'billing-cycles', 'installments']);
 
 const invalidateAccounts = (queryClient: ReturnType<typeof useQueryClient>, keys: string[]) => {

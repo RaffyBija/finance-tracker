@@ -2,6 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { WIDGET_REGISTRY, WIDGET_MAP, type WidgetId } from '../components/dashboard/widgets/registry';
 
 export const STORAGE_KEY = 'dashboard:layout:v1';
+// "can-spend" da tessera è diventato il widget "Puoi spendere": chi aveva spento la
+// tessera lo ritrova acceso una volta sola, poi la sua scelta resta.
+export const CAN_SPEND_MIGRATION_KEY = 'dashboard:layout:can-spend-widget';
 
 export interface LayoutItem {
   id: WidgetId;
@@ -52,10 +55,24 @@ export function buildInitialLayout(raw: string | null): LayoutItem[] {
   }
 }
 
+/** Riaccende "can-spend" se la migrazione non è ancora stata fatta. */
+export function enableCanSpendOnce(items: LayoutItem[], done: boolean): LayoutItem[] {
+  return done ? items : items.map((it) => (it.id === 'can-spend' ? { ...it, enabled: true } : it));
+}
+
+function initialLayout(): LayoutItem[] {
+  if (typeof window === 'undefined') return defaultLayout();
+  try {
+    const done = localStorage.getItem(CAN_SPEND_MIGRATION_KEY) !== null;
+    localStorage.setItem(CAN_SPEND_MIGRATION_KEY, '1');
+    return enableCanSpendOnce(buildInitialLayout(localStorage.getItem(STORAGE_KEY)), done);
+  } catch {
+    return defaultLayout();
+  }
+}
+
 export function useDashboardLayout() {
-  const [items, setItems] = useState<LayoutItem[]>(() =>
-    buildInitialLayout(typeof window !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null)
-  );
+  const [items, setItems] = useState<LayoutItem[]>(initialLayout);
 
   useEffect(() => {
     try {

@@ -91,9 +91,15 @@ export function buildRhythmEvents(params: {
   const allCardIds = new Set(accounts.filter(isActiveCard).map((a) => a.id));
   const cardShares = Object.entries(shareByAccount).filter(([id, share]) => chargeCardIds.has(id) && share > 0);
 
-  // Quota che esce direttamente dalla liquidità dello scope.
+  // Quota che esce direttamente dalla liquidità dello scope (per un conto: anche
+  // quella delle sue carte archiviate, come nella vista globale).
+  const archivedLinked = new Set(
+    accounts.filter((a) => a.type === 'CREDIT_CARD' && a.archived && a.linkedAccountId === scopeId).map((a) => a.id),
+  );
   const bankShare = scopeId
-    ? shareByAccount[scopeId] ?? 0
+    ? Object.entries(shareByAccount)
+        .filter(([id]) => id === scopeId || archivedLinked.has(id))
+        .reduce((s, [, share]) => s + share, 0)
     : Object.entries(shareByAccount)
         .filter(([id]) => !allCardIds.has(id))
         .reduce((s, [, share]) => s + share, 0);

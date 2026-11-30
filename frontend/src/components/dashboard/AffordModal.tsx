@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import BaseModal from '../layout/ModalBase';
 import { InputDecimal } from '../layout/InputNumberDecimal';
 import CategoryPicker from '../categories/CategoryPicker';
@@ -15,69 +15,112 @@ import { currencySymbol } from '../../utils/currency';
 import { formatApiDay, withArticle } from '../../utils/date';
 import { exceededBudgets, toLocalDateString } from '../../utils/budget';
 import { apiError } from '../../utils/apiError';
+import { CircleCheck, CircleAlert, TriangleAlert } from 'lucide-react';
 import OverdueNotice from './OverdueNotice';
+import { spendableAccounts } from '../../utils/accountRole';
 import type { ForecastSimulation, ForecastSimulationInput } from '../../types';
 
 const DEBOUNCE_MS = 400;
 const DESCRIPTION_MAX = 100;
 
+const SCOPE_NOTE: Record<ForecastSimulation['scope'], ((names: string) => string) | null> = {
+  spendable: null,
+  margin: (names) => `Paghi dal margine di ${names}, fuori dallo spendibile.`,
+  savings: () => 'Usi i risparmi: tienili per gli imprevisti.',
+};
+
+const LIMIT_LABEL: Record<ForecastSimulation['scope'], string> = {
+  spendable: 'Puoi spendere',
+  margin: 'Margine',
+  savings: 'Risparmi disponibili',
+};
+
 function Outcome({ result }: { result: ForecastSimulation }) {
+  // Esito nuovo → in vista se è sotto il footer (scroll minimo, il focus resta dov'è).
+  const outcomeRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Mai mentre si scrive: con la tastiera aperta sposterebbe il campo fuori vista.
+    const active = document.activeElement;
+    if (active instanceof HTMLTextAreaElement || (active instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'submit'].includes(active.type))) return;
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    outcomeRef.current?.scrollIntoView?.({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+  }, [result]);
+
   const { formatCurrency } = useFormatCurrency();
-  const { outcome, usualEstimable, highRisk, chargeAfterPayday, surplus, shortfall, blocking, maxSpend, accountIssue, limit, redDate } = result;
+  const { outcome, usualEstimable, highRisk, chargeAfterPayday, surplus, shortfall, blocking, maxSpend, accountIssue, limit, redDate, scope, scopeNames, otherShortfall } = result;
   const tone = outcome === 'no'
     ? 'is-danger'
-    : outcome === 'yes_but' || highRisk || chargeAfterPayday ? 'is-warn' : 'is-ok';
+    : outcome === 'yes_but' || highRisk || chargeAfterPayday || otherShortfall ? 'is-warn' : 'is-ok';
+  const Icon = outcome === 'no' ? TriangleAlert : tone === 'is-ok' ? CircleCheck : CircleAlert;
   const money = (v: number) => (v > 0 ? formatCurrency(v) : '—');
   const day = (d: string | null) => (d ? formatApiDay(d) : '—');
-  const title = shortfall.before <= 0
-    ? 'Puoi pagarla, ma dovrai stringere'
-    : shortfall.after > shortfall.before
-      ? 'Puoi pagarla, ma ti mette più in difficoltà'
-      : 'Puoi pagarla, ma sei già in difficoltà';
+  const onMargin = scope === 'margin';
+  const onGroup = onMargin ? ' sul margine' : scope === 'savings' ? ' sui risparmi' : '';
+  const title = outcome === 'yes'
+    ? 'Sì, puoi'
+    : outcome === 'no'
+      ? 'No, meglio di no'
+      : shortfall.before <= 0
+        ? 'Puoi pagarla, ma dovrai stringere'
+        : shortfall.after > shortfall.before
+          ? 'Puoi pagarla, ma ti mette più in difficoltà'
+          : 'Puoi pagarla, ma sei già in difficoltà';
   // Senza un conto da cui spostare, un avviso con la stessa cifra del messaggio sopra è un doppione.
   const shownAbove = outcome === 'no' ? blocking?.missing : shortfall.after;
+  // otherShortfall non si ripete se lo stesso buco è già detto da blocking o accountIssue.
+  const sameHole = (h: { date: string; amount: number }) =>
+    !!otherShortfall && h.date === otherShortfall.date && Math.abs(h.amount - otherShortfall.amount) < 0.005;
+  const showOther = otherShortfall
+    && accountIssue?.name !== otherShortfall.name
+    && !(blocking && sameHole({ date: blocking.date, amount: blocking.missing }));
   const showAccountIssue = accountIssue && (accountIssue.donor || Math.abs(accountIssue.amount - (shownAbove ?? 0)) > 0.005);
+  const scopeNote = SCOPE_NOTE[scope]?.(scopeNames.join(', '));
 
   return (
-    <>
-      <div className={`forecast-banner ${tone}`}>
-        {outcome === 'yes' && (
-          <>
-            <p>
-              <strong>Sì, puoi.</strong>
-              {surplus !== null && ` Anche con le spese abituali dovrebbero avanzarti circa ${formatCurrency(surplus)}.`}
-              {!usualEstimable && ' Ho controllato solo gli impegni: non ci sono abbastanza spese per stimare quelle abituali.'}
+    <div className="afford-outcome" ref={outcomeRef}>
+      <p className={`spend-verdict ${tone}`}>
+        <Icon size={16} aria-hidden="true" />
+        <span>{title}</span>
+      </p>
+      {scopeNote && <p className="afford-note is-strong">{scopeNote}</p>}
+      {outcome === 'yes' && (
+        <>
+          {surplus !== null && (
+            <p className="afford-note">
+              Anche con le spese abituali dovrebbero avanzarti circa {formatCurrency(surplus)}{onGroup}.
             </p>
-            {highRisk && <p>In un periodo più caro del solito andresti sotto.</p>}
-          </>
-        )}
-        {outcome === 'yes_but' && (
-          <>
-            <p><strong>{title}</strong></p>
-            <p>
-              Gli impegni restano coperti.
-              {shortfall.after > 0 && ` Per arrivare allo stipendio dovrai spendere circa ${formatCurrency(shortfall.after)} meno del solito.`}
-            </p>
-          </>
-        )}
-        {outcome === 'no' && (
-          <>
-            <p><strong>No, meglio di no.</strong></p>
-            <p>
-              {blocking && `A partire ${withArticle('dal', blocking.date)}${blocking.label ? `, con «${blocking.label}»,` : ''} mancherebbero fino a ${formatCurrency(blocking.missing)}. `}
-              Dopo gli impegni puoi spendere al massimo {formatCurrency(maxSpend)}.
-            </p>
-          </>
-        )}
-        {chargeAfterPayday && (
-          <p>Con la carta l'addebito cade {withArticle('il', chargeAfterPayday)}, dopo lo stipendio: peserà sul prossimo periodo.</p>
-        )}
-      </div>
-
+          )}
+          {!usualEstimable && <p className="afford-note">Ho controllato solo gli impegni: non ci sono abbastanza spese per stimare quelle abituali.</p>}
+          {highRisk && <p className="afford-note">In un periodo più caro del solito andresti sotto.</p>}
+        </>
+      )}
+      {outcome === 'yes_but' && (
+        <p className="afford-note">
+          {/* Con un altro gruppo scoperto "impegni coperti" sarebbe falso: lo dice la riga sotto. */}
+          {!otherShortfall && 'Gli impegni restano coperti.'}
+          {shortfall.after > 0 && ` Per arrivare allo stipendio dovrai spendere circa ${formatCurrency(shortfall.after)} meno del solito.`}
+        </p>
+      )}
+      {outcome === 'no' && (
+        <p className="afford-note">
+          {blocking && `A partire ${withArticle('dal', blocking.date)}${blocking.label ? `, con «${blocking.label}»,` : ''} mancherebbero fino a ${formatCurrency(blocking.missing)}. `}
+          Dopo gli impegni puoi spendere al massimo {formatCurrency(maxSpend)}{onMargin ? ' dal margine' : scope === 'savings' ? ' dai risparmi' : ''}.
+        </p>
+      )}
+      {showOther && (
+        <p className="afford-note is-warn">
+          {otherShortfall.kind === 'usual'
+            ? `Questi soldi possono servire per le spese abituali: su ${otherShortfall.name} mancano ${formatCurrency(otherShortfall.amount)} ${withArticle('dal', otherShortfall.date)}.`
+            : `${otherShortfall.name} va sotto di ${formatCurrency(otherShortfall.amount)} ${withArticle('dal', otherShortfall.date)}: coprilo prima.`}
+        </p>
+      )}
+      {chargeAfterPayday && (
+        <p className="afford-note">Con la carta l'addebito cade {withArticle('il', chargeAfterPayday)}, dopo lo stipendio: peserà sul prossimo periodo.</p>
+      )}
       {showAccountIssue && (
-        <p className={`forecast-banner ${outcome === 'no' ? 'is-danger' : 'is-warn'}`}>
-          «{accountIssue.name}» andrebbe sotto {withArticle('dal', accountIssue.date)}, fino a {formatCurrency(accountIssue.amount)}.
-          {accountIssue.donor && ` Sposta almeno ${formatCurrency(accountIssue.amount)} da «${accountIssue.donor.name}» oppure paga con un altro conto.`}
+        <p className={`afford-note ${outcome === 'no' ? 'is-danger' : 'is-warn'}`}>
+          {accountIssue.name} andrebbe sotto {withArticle('dal', accountIssue.date)}, fino a {formatCurrency(accountIssue.amount)}.
+          {accountIssue.donor && ` Sposta almeno ${formatCurrency(accountIssue.amount)} da ${accountIssue.donor.name} oppure paga con un altro conto.`}
         </p>
       )}
 
@@ -91,19 +134,19 @@ function Outcome({ result }: { result: ForecastSimulation }) {
         </thead>
         <tbody>
           <tr>
-            <th scope="row">Puoi spendere fino {withArticle('al', limit.until)}</th>
+            <th scope="row">{LIMIT_LABEL[scope]} fino {withArticle('al', limit.until)}</th>
             <td>{formatCurrency(limit.before)}</td>
-            <td>{formatCurrency(limit.after)}</td>
+            <td className={limit.after < 0 ? 'is-negative' : undefined}>{formatCurrency(limit.after)}</td>
           </tr>
           {usualEstimable && (
             <>
               <tr>
-                <th scope="row">Ti mancano</th>
+                <th scope="row">{onMargin ? 'Manca sul margine' : 'Ti mancano'}</th>
                 <td>{money(shortfall.before)}</td>
                 <td>{money(shortfall.after)}</td>
               </tr>
               <tr>
-                <th scope="row">Soldi finiti intorno al</th>
+                <th scope="row">{onMargin ? 'Margine sotto zero dal' : 'Soldi finiti intorno al'}</th>
                 <td>{day(redDate.before)}</td>
                 <td>{day(redDate.after)}</td>
               </tr>
@@ -111,7 +154,7 @@ function Outcome({ result }: { result: ForecastSimulation }) {
           )}
         </tbody>
       </table>
-    </>
+    </div>
   );
 }
 
@@ -138,10 +181,19 @@ export default function AffordModal({ onClose }: { onClose: () => void }) {
   });
 
   const accounts = (accountsQuery.data ?? []).filter((a) => !a.archivedAt);
-  // Senza un conto principale si parte da un conto bancario, non da una carta.
-  const fallbackAccount = accounts.find((a) => a.isDefault) ?? accounts.find((a) => a.type === 'BANK') ?? accounts[0];
+  // Si parte dallo spendibile: il principale se ne fa parte, poi il primo conto
+  // "Spese quotidiane", poi il principale, poi un conto bancario (non una carta).
+  const spendableIds = new Set(forecast ? spendableAccounts(forecast).map((a) => a.id) : []);
+  const fallbackAccount = accounts.find((a) => a.isDefault && spendableIds.has(a.id))
+    ?? accounts.find((a) => a.type === 'BANK' && a.role === 'SPENDING')
+    ?? accounts.find((a) => a.isDefault)
+    ?? accounts.find((a) => a.type === 'BANK')
+    ?? accounts[0];
   const accountId = form.accountId || fallbackAccount?.id || '';
   const lastDay = forecast?.stages[forecast.stages.length - 1]?.until;
+  // Testata riferita allo spendibile; se la prima cifra vale solo oggi, accanto c'è la successiva.
+  const headStage = forecast?.stages[0];
+  const headLater = headStage?.until === today ? forecast?.stages[1] : undefined;
   const dateError = !form.date
     ? 'Inserisci una data'
     : form.date < today
@@ -197,9 +249,10 @@ export default function AffordModal({ onClose }: { onClose: () => void }) {
     <BaseModal isOpen title="Posso permettermelo?" onClose={onClose}>
       {/* Invio non deve salvare nulla: la pianificata si crea solo dal suo bottone. */}
       <form className="modal-form" onSubmit={(e) => e.preventDefault()}>
-        {forecast && (
+        {headStage && (
           <p className="afford-head">
-            Hai <strong>{formatCurrency(forecast.stages[0].amount)}</strong> fino {withArticle('al', forecast.stages[0].until)}
+            Hai <strong>{formatCurrency(headStage.amount)}</strong> {headLater ? 'oggi' : `fino ${withArticle('al', headStage.until)}`}
+            {headLater && <>, <strong>{formatCurrency(headLater.amount)}</strong> con le entrate previste fino {withArticle('al', headLater.until)}</>}
           </p>
         )}
         {forecastError && <FormError message="Errore nel calcolo della stima. Riprova più tardi." />}
@@ -271,7 +324,7 @@ export default function AffordModal({ onClose }: { onClose: () => void }) {
             <Outcome result={simulation.data} />
           ))}
           {overBudgets.map((b) => (
-            <p key={b.id} className="forecast-banner is-warn">
+            <p key={b.id} className="afford-note is-warn">
               Se la paghi come spesa normale, superi il budget {b.name} di {formatCurrency(b.over)}.
             </p>
           ))}
