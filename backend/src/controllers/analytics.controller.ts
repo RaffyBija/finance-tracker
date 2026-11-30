@@ -286,6 +286,14 @@ export const getForecast = async (req: AuthRequest, res: Response) => {
       }))
       .sort((a, b) => a.date.localeCompare(b.date));
 
+    // Pianificate e rate senza conto (pagamento manuale): come i sospesi non pesano
+    // sulle stime; si elencano soltanto.
+    const manual = ctx.accounts.length === 0 ? [] : (await prisma.plannedTransaction.findMany({
+      where: { userId, isPaid: false, type: 'EXPENSE', accountId: null, ccAccountId: null, plannedDate: { gte: ctx.rangeStart, lte: ctx.rangeEnd } },
+      select: { description: true, amount: true, plannedDate: true },
+      orderBy: { plannedDate: 'asc' },
+    })).map((p) => ({ label: p.description, amount: round2(Number(p.amount)), date: dayKey(p.plannedDate!) }));
+
     const accountAlerts: object[] = [];
     if (ctx.bankAccounts.length > 1) {
       // In split con un solo conto bills, quel conto si guarda col margine (che
@@ -358,6 +366,7 @@ export const getForecast = async (req: AuthRequest, res: Response) => {
       savings,
       cover,
       unassigned,
+      manual,
       accountAlerts,
     };
 

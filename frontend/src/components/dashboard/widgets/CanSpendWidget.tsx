@@ -22,11 +22,11 @@ const VERDICT_ICON: Record<Forecast['verdict']['state'], { Icon: LucideIcon; ton
 
 const joinNames = (names: string[]) => names.join(', ');
 
-// Widget "Puoi spendere": UNA risposta (quanto puoi spendere fino al giorno prima
-// dello stipendio, impegni già tolti) e un esito che si confronta con le spese di
-// sempre ancora da fare. Tutto il resto (spese per gruppo, margine, risparmi, cose
-// da controllare, calcolo) sta chiuso in "Dettagli". Unico ingresso a
-// "Posso permettermelo?" della dashboard.
+// Widget "Puoi spendere": UNA risposta sui soldi variabili (i conti "Spese
+// quotidiane": quanto puoi spendere fino al giorno prima dello stipendio, impegni
+// già tolti) e un esito contro le spese abituali pagate da quei conti. Tutto il
+// resto (conti di addebito, risparmi, cose da controllare, calcolo) sta chiuso in
+// "Dettagli". Unico ingresso a "Posso permettermelo?" della dashboard.
 export default function CanSpendWidget() {
   const { formatCurrency } = useFormatCurrency();
   const { data: forecast, isLoading, isError } = useForecast();
@@ -46,6 +46,7 @@ export default function CanSpendWidget() {
   }
 
   const { payPeriod, verdict, stages, margin, savings, cover, unassigned, accountAlerts, rhythm } = forecast;
+  const manual = forecast.manual ?? []; // backend precedente durante il deploy
   const [first, ...later] = stages;
   const today = toLocalDateString();
   // Cifra valida solo per oggi (arriva un'entrata): la tappa successiva la completa.
@@ -55,23 +56,15 @@ export default function CanSpendWidget() {
 
   const group = spendableAccounts(forecast);
   const showGroup = forecast.mode === 'split' || group.length > 1;
-  // Mai "ci stai" se un impegno resta scoperto fuori dallo spendibile: il margine
-  // (o un conto) che va sotto prende il posto dell'esito, in ambra, e non si ripete sotto.
+  const { Icon, tone } = VERDICT_ICON[verdict.state];
+  // I conti di addebito non toccano l'esito: un margine sotto zero va tra le cose da controllare.
   const marginShort = margin && margin.amount < 0 ? margin : null;
-  const alertShort = marginShort ? null : accountAlerts.find((a) => a.severity === 'commitments') ?? null;
-  const holdsButShort = ['ok', 'tight', 'unknown'].includes(verdict.state) && (marginShort || alertShort)
-    ? marginShort
-      ? { what: `il margine su ${joinNames(marginShort.accountNames)}`, amount: -marginShort.amount, date: marginShort.date, donor: null }
-      : { what: alertShort!.name, amount: alertShort!.amount, date: alertShort!.date, donor: alertShort!.donor }
-    : null;
-  const { Icon, tone } = holdsButShort ? { Icon: CircleAlert, tone: 'is-warn' } : VERDICT_ICON[verdict.state];
-  const alerts = holdsButShort && alertShort ? accountAlerts.filter((a) => a !== alertShort) : accountAlerts;
 
-  // L'esito parla della stessa cifra: spese abituali ancora da fare contro lo spendibile.
-  const usualText = `Spese abituali su questi conti ~${formatCurrency(rhythm.remaining)}`;
+  // L'esito parla della stessa cifra: spese abituali pagate da questi conti contro lo spendibile.
+  const usualText = `Spese abituali su ${joinNames(group.map((a) => a.name))} ~${formatCurrency(rhythm.remaining)}`;
   const coveredTotal = cover.reduce((s, c) => s + c.amount, 0);
   const uncoveredLeft = verdict.shortfall - coveredTotal;
-  const checksCount = alerts.length + unassigned.length + overdueCount;
+  const checksCount = (marginShort ? 1 : 0) + accountAlerts.length + unassigned.length + manual.length + overdueCount;
   const usual = rhythm.usual;
   // Parte delle spese abituali che di solito passa da carte o altri conti: pesa
   // sul loro addebito/margine o cade dopo lo stipendio, non su questa cifra.
@@ -108,9 +101,6 @@ export default function CanSpendWidget() {
       <p className={`spend-verdict ${tone}`}>
         <Icon size={16} aria-hidden="true" />
         <span>
-          {holdsButShort ? (
-            `Lo spendibile regge, ma ${holdsButShort.what} va sotto di ${formatCurrency(holdsButShort.amount)}${holdsButShort.date ? ` ${withArticle('dal', holdsButShort.date)}` : ''}${holdsButShort.donor ? `: sposta da ${holdsButShort.donor.name}` : ''}`
-          ) : <>
           {verdict.state === 'ok' && `${usualText}: dovrebbero avanzarti ~${formatCurrency(verdict.surplus ?? 0)}`}
           {verdict.state === 'tight' && `${usualText}: ci stai di poco`}
           {verdict.state === 'risk' && (
@@ -120,21 +110,8 @@ export default function CanSpendWidget() {
             `Impegni non coperti: mancano fino a ${formatCurrency(verdict.shortfall)}${verdict.redDate ? ` ${withArticle('dal', verdict.redDate)}` : ''}`
           )}
           {verdict.state === 'unknown' && 'Impegni coperti; spese abituali non ancora stimabili'}
-          </>}
         </span>
       </p>
-      {cover.length > 0 && (
-        <p className="spend-cover">
-          {uncoveredLeft > 0.5 ? 'Puoi coprirne una parte con ' : 'Bastano '}
-          {cover.map((c, i) => (
-            <span key={`${c.source}-${c.name}`}>
-              {i > 0 && ' e '}
-              <strong>{formatCurrency(c.amount)}</strong> {c.source === 'margin' ? 'del margine su' : 'dei risparmi su'} {c.name}
-            </span>
-          ))}
-          {uncoveredLeft > 0.5 ? <>: restano scoperti <strong>{formatCurrency(uncoveredLeft)}</strong></> : ' a coprirle'}
-        </p>
-      )}
 
       <button type="button" className="btn btn-primary btn-sm spend-ask" onClick={() => setSimulating(true)}>
         Posso permettermelo?
@@ -151,7 +128,20 @@ export default function CanSpendWidget() {
             <div className="spend-section">
               <h3 className="spend-caption">Da controllare</h3>
               <ul className="spend-ledger">
-                {alerts.map((a) => (
+                {marginShort && (
+                  <li>
+                    <div className="spend-ledger-row">
+                      <span>Margine su {joinNames(marginShort.accountNames)}</span>
+                      <span className="spend-ledger-amount is-negative">{formatCurrency(marginShort.amount)}</span>
+                    </div>
+                    <p className="spend-ledger-meta">
+                      {marginShort.date ? `sotto zero ${withArticle('dal', marginShort.date)}` : 'il minimo previsto'} dopo gli addebiti
+                      {marginShort.donor && <>, sposta da {marginShort.donor.name}</>}
+                      {marginShort.unassigned > 0 && <>; include {formatCurrency(marginShort.unassigned)} di uscite senza conto</>}
+                    </p>
+                  </li>
+                )}
+                {accountAlerts.map((a) => (
                   <li key={a.id}>
                     <div className="spend-ledger-row">
                       <span>{a.name} sotto zero {withArticle('dal', a.date)}</span>
@@ -171,7 +161,16 @@ export default function CanSpendWidget() {
                       <span>{u.label}</span>
                       <span className="spend-ledger-amount">{formatCurrency(u.amount)}</span>
                     </div>
-                    <p className="spend-ledger-meta">{withArticle('il', u.date)}, senza conto</p>
+                    <p className="spend-ledger-meta">{withArticle('il', u.date)}, conto non incluso: pesa sul margine</p>
+                  </li>
+                ))}
+                {manual.map((m, i) => (
+                  <li key={`m${i}`}>
+                    <div className="spend-ledger-row">
+                      <span>{m.label}</span>
+                      <span className="spend-ledger-amount is-muted">{formatCurrency(m.amount)}</span>
+                    </div>
+                    <p className="spend-ledger-meta">{withArticle('il', m.date)}, pagamento manuale: non contata</p>
                   </li>
                 ))}
                 {overdueCount > 0 && <li><OverdueNotice /></li>}
@@ -212,26 +211,19 @@ export default function CanSpendWidget() {
             </div>
           )}
 
-          {(margin || savings) && (
+          {((margin && !marginShort) || savings) && (
             <div className="spend-section">
               <h3 className="spend-caption">Fuori dallo spendibile</h3>
               <ul className="spend-ledger">
-                {margin && (
+                {margin && !marginShort && (
                   <li>
                     <div className="spend-ledger-row">
                       <span>Margine su {joinNames(margin.accountNames)}</span>
-                      <span className={`spend-ledger-amount${margin.amount < 0 ? ' is-negative' : ''}`}>
-                        {formatCurrency(margin.amount)}
-                      </span>
+                      <span className="spend-ledger-amount">{formatCurrency(margin.amount)}</span>
                     </div>
                     <p className="spend-ledger-meta">
-                      {margin.amount < 0
-                        ? <>
-                            {holdsButShort ? 'il minimo previsto' : margin.date ? `sotto zero ${withArticle('dal', margin.date)}` : 'il minimo previsto'}
-                            {margin.donor && <>, sposta da {margin.donor.name}</>}
-                          </>
-                        : 'il minimo previsto dopo gli addebiti, riserva per imprevisti'}
-                      {margin.unassigned > 0 && <>; include {formatCurrency(margin.unassigned)} di scadenze senza conto</>}
+                      il minimo previsto dopo gli addebiti, riserva per imprevisti
+                      {margin.unassigned > 0 && <>; include {formatCurrency(margin.unassigned)} di uscite senza conto</>}
                     </p>
                   </li>
                 )}
@@ -245,6 +237,18 @@ export default function CanSpendWidget() {
                   </li>
                 )}
               </ul>
+              {cover.length > 0 && (
+                <p className="spend-note">
+                  {uncoveredLeft > 0.5 ? 'Coprono solo una parte di quanto manca: ' : 'Bastano a coprire quanto manca: '}
+                  {cover.map((c, i) => (
+                    <span key={`${c.source}-${c.name}`}>
+                      {i > 0 && ' e '}
+                      {formatCurrency(c.amount)} {c.source === 'margin' ? 'dal margine su' : 'dai risparmi su'} {c.name}
+                    </span>
+                  ))}
+                  {uncoveredLeft > 0.5 && <>; restano scoperti {formatCurrency(uncoveredLeft)}</>}.
+                </p>
+              )}
             </div>
           )}
 

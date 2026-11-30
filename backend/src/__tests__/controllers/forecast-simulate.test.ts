@@ -76,7 +76,14 @@ beforeEach(() => {
   });
   p.recurringTransaction.findMany.mockResolvedValue([]);
   p.plannedTransaction.findMany.mockImplementation(async ({ where }: any) =>
-    plannedRows.filter((r) => !where.accountId || where.accountId.in.includes(r.accountId)));
+    plannedRows.filter((r) => {
+      const acc = where.accountId;
+      if (where.NOT && r.accountId === null && (r.ccAccountId ?? null) === null) return false;
+      if (acc === undefined) return true;
+      if (acc === null) return r.accountId === null;
+      if (acc.in) return acc.in.includes(r.accountId);
+      return r.accountId !== null; // { not: null }
+    }));
   p.category.findFirst.mockResolvedValue({ id: 'food', name: 'Spesa' });
   p.category.findMany.mockResolvedValue([]);
   p.account.findMany.mockResolvedValue([{ id: 'A', name: 'Intesa' }, { id: 'B', name: 'PostePay' }]);
@@ -249,7 +256,7 @@ describe('getForecast', () => {
 // ── Uso del conto: il caso reale ─────────────────────────────────────────────
 //   Intesa (entrate e addebiti) 597,30 · PostePay 424,25 e Contanti 3,80 (spese
 //   quotidiane, +80 oggi su Contanti) · Salvadanaio (risparmio) 300.
-//   Su Intesa: 99,25 oggi, 114,37 il 15, addebito carta 271,39 il 20. Rata 199 oggi SENZA conto.
+//   Su Intesa: 99,25 oggi, 114,37 il 15, addebito carta 271,39 il 20, rata 199 oggi (addebito diretto).
 describe('Uso del conto — caso reale', () => {
   const row = (accountId: string | null, d: number, amount: number, description: string, extra: object = {}) =>
     ({ ...planned(accountId as string, d, amount, description), ...extra });
@@ -259,7 +266,7 @@ describe('Uso del conto — caso reale', () => {
       row('I', 10, 99.25, 'Finanziamento'),
       row('I', 15, 114.37, 'Ricorrenti'),
       row('I', 20, 271.39, 'Addebito carta', { ccAccountId: 'X' }),
-      row(null, 10, 199, 'Rata'),
+      row('I', 10, 199, 'Rata'),
       row('K', 10, 80, 'Rimborso', { type: 'INCOME' }),
     ];
     p.account.findMany.mockResolvedValue([
@@ -289,12 +296,13 @@ describe('Uso del conto — caso reale', () => {
       known: { income: 80, expenses: 0 },
       stages: [{ until: '2026-11-10', amount: 428.05 }, { until: '2026-11-29', amount: 508.05 }],
       margin: {
-        amount: -86.71, accountNames: ['Intesa'], unassigned: 199, date: '2026-11-20',
+        amount: -86.71, accountNames: ['Intesa'], unassigned: 0, date: '2026-11-20',
         donor: { id: 'S', name: 'Salvadanaio' },
       },
       savings: { amount: 300, accountNames: ['Salvadanaio'] },
       cover: [],
-      unassigned: [{ label: 'Rata', amount: 199, date: '2026-11-10' }],
+      unassigned: [],
+      manual: [],
       accountAlerts: [], // Intesa è l'unico conto bills: la rappresenta il margine
     });
     expect(out.accounts.map((a: any) => [a.id, a.role, a.balance])).toEqual([
@@ -328,7 +336,7 @@ describe('Uso del conto — caso reale', () => {
     expect(out.cover).toEqual([{ source: 'savings', name: 'Salvadanaio', amount: 61.95 }]);
   });
 
-  it('senza conti SPENDING: single, la rata senza conto pesa sullo spendibile', async () => {
+  it('senza conti SPENDING: single, tutto pesa sullo spendibile', async () => {
     p.account.findMany.mockResolvedValue([{ id: 'I', name: 'Intesa', color: null, role: 'INCOME_BILLS' }]);
     setup([bank('I', 597.3)], { basis: 'none', dailyRate: 0, high: 0, shareByAccount: {} });
     const out = await forecast();
@@ -337,8 +345,23 @@ describe('Uso del conto — caso reale', () => {
       known: { income: 0, expenses: 684.01 },
       stages: [{ until: '2026-11-29', amount: 0 }],
       verdict: { state: 'uncovered', shortfall: 86.71, redDate: '2026-11-20' },
-      unassigned: [{ label: 'Rata', amount: 199, date: '2026-11-10' }],
+      unassigned: [],
     });
+  });
+
+  it('rata a pagamento manuale (senza conto): come un sospeso, fuori dalle stime e solo elencata', async () => {
+    plannedRows = plannedRows.map((r) => (r.description === 'Rata' ? { ...r, accountId: null } : r));
+    const out = await forecast();
+    expect(out.margin).toMatchObject({ amount: 112.29, unassigned: 0, date: null });
+    expect(out.unassigned).toEqual([]);
+    expect(out.manual).toEqual([{ label: 'Rata', amount: 199, date: '2026-11-10' }]);
+  });
+
+  it('addebito di una carta non collegata (senza conto, con carta): resta contato, non è manuale', async () => {
+    plannedRows = plannedRows.map((r) => (r.description === 'Rata' ? { ...r, accountId: null, ccAccountId: 'Z' } : r));
+    const out = await forecast();
+    expect(out.margin).toMatchObject({ amount: -86.71, unassigned: 199 });
+    expect(out.unassigned).toEqual([{ label: 'Rata', amount: 199, date: '2026-11-10' }]);
   });
 
   it('solo conti risparmio: contano tutti, savings null', async () => {
@@ -390,8 +413,8 @@ describe('Uso del conto — caso reale', () => {
     expect(out.accountAlerts).toEqual([
       { id: 'I', name: 'Intesa', severity: 'usual', date: '2026-11-29', amount: 67.71, donor: { id: 'S', name: 'Salvadanaio' } },
     ]);
-    // Con la rata senza conto il margine è negativo: lo mostra margin, nessun alert.
-    plannedRows.push(row(null, 10, 199, 'Rata'));
+    // Con la rata su Intesa il margine è negativo: lo mostra margin, nessun alert.
+    plannedRows.push(row('I', 10, 199, 'Rata'));
     vi.clearAllMocks();
     setup([...four(), cardI], { basis: 'periods', dailyRate: 10, high: 12, shareByAccount: { CI: 1 } });
     out = await forecast();
@@ -434,12 +457,13 @@ describe('Uso del conto — caso reale', () => {
       });
     });
 
-    it('Intesa → margine, già scoperto per la rata senza conto', async () => {
+    it('Intesa → margine, già scoperto per la rata', async () => {
       const out = (await simulate({ ...base, amount: 50, accountId: 'I' })).json.mock.calls[0][0];
       expect(out).toMatchObject({
         scope: 'margin', scopeNames: ['Intesa'], outcome: 'no', reason: 'commitments',
         blocking: { date: '2026-11-20', label: 'Addebito carta', missing: 136.71 },
-        maxSpend: 0, accountIssue: null,
+        maxSpend: 0,
+        accountIssue: { accountId: 'I', name: 'Intesa', amount: 136.71, date: '2026-11-20', donor: { id: 'S', name: 'Salvadanaio' } },
       });
     });
 

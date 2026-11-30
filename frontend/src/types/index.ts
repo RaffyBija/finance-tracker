@@ -800,6 +800,8 @@ export interface Forecast {
   // Solo con verdict risk/uncovered: da dove prendere quanto manca.
   cover: { source: 'margin' | 'savings'; name: string; amount: number }[];
   unassigned: { label: string; amount: number; date: string }[];
+  // Pianificate e rate senza conto (pagamento manuale) fino alla vigilia: non contate, come i sospesi.
+  manual: { label: string; amount: number; date: string }[];
 }
 
 // "Posso permettermelo?": simulazione di una spesa ipotetica (non salva nulla).
