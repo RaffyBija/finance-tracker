@@ -70,35 +70,58 @@ describe('estimateRhythm', () => {
     expect(r.topCategories.map((c) => [c.name, c.daily, c.share])).toEqual([['food', 15, 0.75], ['fuel', 5, 0.25]]);
   });
 
-  it('conta solo le spese di sempre: somma delle mediane per macro, residuo del periodo in corso', () => {
-    const food = { id: 'food', name: 'Spesa', color: null, icon: null };
-    const withMacro = (l: RhythmLine, macro = food) => ({ ...l, macro });
+  it('conta solo le spese di sempre: somma delle mediane per sotto-categoria, residuo del periodo in corso', () => {
     const lines = [
-      // Spesa (sotto-categorie diverse, stessa macro) in tutti e tre i periodi: 300, 600, 900.
-      withMacro(line(d(2026, 6, 10), 300, 'bank', 'frutta')),
-      withMacro(line(d(2026, 7, 10), 600, 'bank', 'super')),
-      withMacro(line(d(2026, 8, 10), 900, 'bank', 'super')),
+      // Spesa in tutti e tre i periodi: 300, 600, 900.
+      line(d(2026, 6, 10), 300, 'bank', 'food'),
+      line(d(2026, 7, 10), 600, 'bank', 'food'),
+      line(d(2026, 8, 10), 900, 'bank', 'food'),
       // Bar in 2 periodi su 3: conta (assente al massimo in uno). 30 e 60.
       line(d(2026, 6, 12), 30, 'bank', 'bar'),
       line(d(2026, 8, 12), 60, 'bank', 'bar'),
-      // Regalo una volta sola: una tantum, fuori dalla stima.
-      line(d(2026, 7, 20), 1000, 'bank', 'regali'),
-      // Periodo in corso (dal 30/8): 150 di spesa e 80 di regali.
-      withMacro(line(d(2026, 9, 2), 150, 'bank', 'super')),
-      line(d(2026, 9, 3), 80, 'bank', 'regali'),
+      // Hobby una volta sola: una tantum, fuori dalla stima.
+      line(d(2026, 7, 20), 1000, 'bank', 'hobby'),
+      // Periodo in corso (dal 30/8): 150 di spesa e 80 di hobby.
+      line(d(2026, 9, 2), 150, 'bank', 'food'),
+      line(d(2026, 9, 3), 80, 'bank', 'hobby'),
     ];
     const r = estimateRhythm(lines, PERIODS, [new Date(2026, 0, 1), ...lines.map((l) => l.date)], new Date(2026, 7, 30), NOW, new Date(2026, 8, 29));
-    // Spesa: mediana 20/g; bar: mediana di 1, 0, 2 = 1/g → 21/g. Regali esclusi.
+    // Spesa: mediana 20/g; bar: mediana di 1, 0, 2 = 1/g → 21/g. Hobby escluso.
     expect(r.dailyRate).toBe(21);
     expect(r.periods.map((p) => p.spent)).toEqual([330, 600, 960]);
     expect(r.usual).toEqual({
       groups: [
-        { ...food, usual: 600, spent: 150, remaining: 450 },
+        { id: 'food', name: 'food', color: null, icon: null, usual: 600, spent: 150, remaining: 450 },
         { id: 'bar', name: 'bar', color: null, icon: null, usual: 30, spent: 0, remaining: 30 },
       ],
       remaining: 480,
       oneOffSpent: 80,
     });
+  });
+
+  it('le categorie occasionali (regali, viaggi) non sono mai abituali, anche se ricorrono', () => {
+    const gift = (l: RhythmLine) => ({ ...l, occasional: true });
+    const lines = [
+      line(d(2026, 6, 10), 300, 'bank', 'food'),
+      line(d(2026, 7, 10), 300, 'bank', 'food'),
+      line(d(2026, 8, 10), 300, 'bank', 'food'),
+      gift(line(d(2026, 6, 15), 60, 'bank', 'gifts')),
+      gift(line(d(2026, 7, 15), 60, 'bank', 'gifts')),
+      gift(line(d(2026, 8, 15), 60, 'bank', 'gifts')),
+    ];
+    const r = estimateRhythm(lines, PERIODS, [new Date(2026, 0, 1), ...lines.map((l) => l.date)], new Date(2026, 7, 30), NOW, new Date(2026, 8, 29));
+    expect(r.periods.map((p) => p.spent)).toEqual([300, 300, 300]);
+    expect(r.usual!.groups.map((g) => g.id)).toEqual(['food']);
+  });
+
+  it('le occasionali restano fuori anche con meno di 3 periodi', () => {
+    const lines = [
+      line(d(2026, 7, 10), 600, 'bank', 'food'),
+      { ...line(d(2026, 8, 10), 300, 'cc', 'gifts'), occasional: true },
+    ];
+    const r = estimateRhythm(lines, PERIODS.slice(1), [new Date(2026, 0, 1), ...lines.map((l) => l.date)], new Date(2026, 7, 30), NOW);
+    expect(r.periods.map((p) => p.spent)).toEqual([600, 0]);
+    expect(r.shareByAccount).toEqual({ bank: 1 });
   });
 
   it('con meno di 3 periodi non distingue le una tantum', () => {

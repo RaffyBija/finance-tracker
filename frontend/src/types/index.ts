@@ -827,7 +827,7 @@ export interface ForecastSimulation {
   blocking: { date: string; label: string | null; missing: number } | null;
   maxSpend: number;
   accountIssue: { accountId: string; name: string; date: string; amount: number; donor: ForecastDonor | null } | null;
-  usualInCategory: number; // spese abituali ancora da fare nella macro della categoria
+  usualInCategory: number; // spese abituali ancora da fare nella categoria e nelle sue sotto-categorie
   usualGroupName: string;
   // Gruppo su cui vale l'esito: quello del conto pagante.
   scope: 'spendable' | 'margin' | 'savings';

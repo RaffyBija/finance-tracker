@@ -408,7 +408,7 @@ export const simulateForecast = async (req: AuthRequest, res: Response) => {
 
     const category = await prisma.category.findFirst({
       where: { id: categoryId, userId, type: 'EXPENSE' },
-      select: { id: true, name: true, parentId: true },
+      select: { id: true, name: true },
     });
     if (!category) return res.status(400).json({ error: 'Categoria non valida' });
 
@@ -427,11 +427,11 @@ export const simulateForecast = async (req: AuthRequest, res: Response) => {
     const { rhythm, daysRemaining, groups } = ctx;
     const usualEstimable = rhythm.basis !== 'none';
     const children = await prisma.category.findMany({ where: { userId, parentId: category.id }, select: { id: true } });
-    // Con le spese di sempre: quanto resta del solito nella macro della categoria.
-    const usualGroup = rhythm.usual?.groups.find((g) => g.id === (category.parentId ?? category.id)) ?? null;
+    // Con le spese di sempre: quanto resta del solito nella categoria e nelle sue figlie.
+    const ids = new Set([category.id, ...children.map((c) => c.id)]);
     const usual = rhythm.usual
-      ? usualGroup?.remaining ?? 0
-      : usualInCategory(rhythm.categoryDaily, [category.id, ...children.map((c) => c.id)], daysRemaining);
+      ? round2(rhythm.usual.groups.filter((g) => ids.has(g.id)).reduce((s, g) => s + g.remaining, 0))
+      : usualInCategory(rhythm.categoryDaily, [...ids], daysRemaining);
 
     let rates: Rates = rhythm;
     if (replacesUsual && daysRemaining > 0) {
@@ -552,7 +552,7 @@ export const simulateForecast = async (req: AuthRequest, res: Response) => {
       accountIssue,
       otherShortfall,
       usualInCategory: usual,
-      usualGroupName: usualGroup?.name ?? category.name,
+      usualGroupName: category.name,
     });
   } catch (error) {
     console.error('Simulate forecast error:', error);
