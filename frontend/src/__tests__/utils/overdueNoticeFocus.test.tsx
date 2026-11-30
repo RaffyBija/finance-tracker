@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import BaseModal from '../../components/layout/ModalBase';
 import OverdueNotice from '../../components/dashboard/OverdueNotice';
@@ -12,7 +12,7 @@ vi.mock('../../components/due/DueReviewProvider', () => ({
 
 function Harness({ onClose }: { onClose: () => void }) {
   const [due, setDue] = useState(false);
-  state.open = () => setDue(true);
+  useEffect(() => { state.open = () => setDue(true); }, []);
   return (
     <>
       <BaseModal isOpen title="Simulatore" onClose={onClose}>
