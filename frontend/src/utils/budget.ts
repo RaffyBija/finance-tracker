@@ -89,6 +89,28 @@ export function budgetFormChanged(
   );
 }
 
+/**
+ * Budget attivi della categoria (o della sua macro) che una spesa farebbe superare, solo se
+ * `date` (YYYY-MM-DD) cade nel loro periodo corrente: lo speso dei periodi futuri non è noto.
+ */
+export function exceededBudgets(
+  budgets: Budget[],
+  category: { id: string; parentId?: string | null },
+  date: string,
+  amount: number,
+): { id: string; name: string; over: number }[] {
+  // Mezzogiorno locale: regge finestre serializzate sia in UTC sia nel fuso dell'utente.
+  const day = new Date(`${date}T12:00:00`).getTime();
+  return budgets.flatMap((b) => {
+    if (!isActiveBudget(b) || !b.categoryId) return [];
+    if (b.categoryId !== category.id && b.categoryId !== category.parentId) return [];
+    if (!b.periodStart || !b.periodEnd || b.spent === undefined) return [];
+    if (day < new Date(b.periodStart).getTime() || day > new Date(b.periodEnd).getTime()) return [];
+    const over = round2(b.spent + amount - effectiveAmount(b));
+    return over > 0 ? [{ id: b.id, name: b.name, over }] : [];
+  });
+}
+
 /** Data locale YYYY-MM-DD (mai toISOString: in UTC scavalla il giorno). */
 export function toLocalDateString(d: Date = new Date()): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');

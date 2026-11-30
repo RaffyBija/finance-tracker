@@ -728,18 +728,26 @@ export interface UpdateAccountDTO {
 // Analytics
 
 // Stima fino al prossimo stipendio (card dashboard "Stima realistica").
-export interface ForecastLowPoint {
-  value: number;
-  date: string;
+export interface ForecastVerdict {
+  state: 'ok' | 'tight' | 'risk' | 'uncovered' | 'unknown';
+  shortfall: number;             // >0 solo per risk / uncovered
+  redDate: string | null;        // primo giorno negativo (risk / uncovered)
+  surplus: number | null;        // ok / tight: saldo con spese abituali a fine range
+  blockingLabel: string | null;  // solo uncovered
 }
 
-export interface ForecastAccountLow {
+export interface ForecastDonor {
   id: string;
   name: string;
-  color: string | null;
-  balance: number;
-  standardMin: ForecastLowPoint | null;
-  rhythmMin: ForecastLowPoint | null;
+}
+
+export interface ForecastAccountAlert {
+  id: string;
+  name: string;
+  severity: 'commitments' | 'usual';
+  date: string;
+  amount: number;
+  donor: ForecastDonor | null;
 }
 
 export interface Forecast {
@@ -749,10 +757,38 @@ export interface Forecast {
   currentBalance: number;
   known: { income: number; expenses: number };
   rhythm: SpendingRhythmStats & { remaining: number };
-  atEve: { standard: number; withRhythm: number; low: number; high: number };
-  lowest: { standard: ForecastLowPoint | null; withRhythm: ForecastLowPoint | null };
-  spendablePerDay: number | null;
-  accounts: ForecastAccountLow[];
+  atEve: { standard: number; withRhythm: number };
+  // Quanto si può spendere in totale (cumulato da oggi) fino a `until`; almeno una voce.
+  stages: { until: string; amount: number }[];
+  verdict: ForecastVerdict;
+  accountAlerts: ForecastAccountAlert[];
+  recoverable: { categoryId: string; name: string; icon: string | null; color: string | null; expected: number }[];
+}
+
+// "Posso permettermelo?": simulazione di una spesa ipotetica (non salva nulla).
+export interface ForecastSimulationInput {
+  amount: number;
+  categoryId: string;
+  date: string;            // YYYY-MM-DD
+  accountId?: string;
+  replacesUsual?: boolean;
+}
+
+export interface ForecastSimulation {
+  outcome: 'yes' | 'yes_but' | 'no';
+  reason: 'commitments' | 'account' | null;
+  usualEstimable: boolean;
+  highRisk: boolean;
+  chargeAfterPayday: string | null;
+  eveDate: string;
+  limit: { until: string; before: number; after: number };
+  shortfall: { before: number; after: number };
+  redDate: { before: string | null; after: string | null };
+  surplus: number | null;
+  blocking: { date: string; label: string | null; missing: number } | null;
+  maxSpend: number;
+  accountIssue: { accountId: string; name: string; date: string; amount: number; donor: ForecastDonor | null } | null;
+  usualInCategory: number;
 }
 
 // ── Analisi spese (sezione Analisi) ──

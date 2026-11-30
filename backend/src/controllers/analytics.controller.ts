@@ -6,61 +6,98 @@ import { getAccountsWithBalances, getLiquidBalance, type AccountBalance } from '
 import { loadPayPeriod, serializePayPeriod, addDays, startOfDay, daysBetween, calendarPeriods, payPeriodsForAnalysis } from '../utils/payPeriod';
 import { loadSpendingRhythm, loadClassifiedExpenses, isoDay, type SpendingRhythm } from '../utils/spendingRhythm';
 import { buildProjectedPoints, buildRhythmEvents, collectProjectionEvents } from '../utils/projection';
+import { cycleWindowFor, effectiveClosingDay, nextBillingDate } from '../utils/billingCycle';
+import { ACCOUNT_REQUIRED_ERROR } from '../utils/ownership';
+import { isPositiveAmount } from '../utils/queryParams';
+import {
+  round2, endOfDaySeries, minOf, isNegative, firstNegative, lastOf, buildStages, spendableAt,
+  biggestExpenseLabel, buildVerdict, pickDonor, buildRecoverable, usualInCategory, type Cap,
+} from '../utils/forecast';
 
 // ── Stima fino al prossimo stipendio ─────────────────────────────────────────
 //
-//   Risponde a "quanto mi resta, e come ci arrivo, fino al prossimo accredito?".
-//   Orizzonte: da oggi al giorno PRIMA dello stipendio (periodo di paga, non mese
-//   solare). Stessi eventi della proiezione (collectProjectionEvents: ricorrenti,
-//   pianificate, rate, addebiti carta) + il ritmo quotidiano stimato dagli ultimi
-//   periodi di paga (spesa variabile, vedi spendingRhythm).
-//
-//   In più, per ogni conto BANK il punto più basso previsto: senza fido conta il
-//   timing del singolo conto, non solo la liquidità aggregata.
+//   Risponde a "quanto posso spendere IN TUTTO fino al prossimo accredito, e ci
+//   arrivo?". Orizzonte: da oggi al giorno PRIMA dello stipendio (periodo di paga,
+//   non mese solare). Stessi eventi della proiezione (collectProjectionEvents:
+//   ricorrenti, pianificate, rate, addebiti carta) + il ritmo quotidiano stimato
+//   dagli ultimi periodi di paga (spesa variabile, vedi spendingRhythm).
+//   Serie "fine giornata", tappe e verdetto: utils/forecast.ts (puro).
+//   Con più conti BANK si guarda anche il singolo conto: senza fido conta il suo
+//   timing, non solo la liquidità aggregata.
+//   getForecast e simulateForecast passano dalla stessa computeScenario.
 
-const round2 = (n: number): number => Math.round(n * 100) / 100;
+type ForecastContext = Awaited<ReturnType<typeof loadForecastContext>>;
+type Rates = Pick<SpendingRhythm, 'dailyRate' | 'high' | 'shareByAccount'>;
+type Simulated = { date: Date; amount: number; accountId: string | null; label: string };
 
-type Point = { date: string; balance: number };
+async function loadForecastContext(userId: string, now: Date) {
+  const today = startOfDay(now);
+  const payPeriod = await loadPayPeriod(userId, now);
+  const accounts = await getAccountsWithBalances(userId);
+  const currentBalance = await getLiquidBalance(userId, accounts);
+  const rhythm = await loadSpendingRhythm(userId, payPeriod, accounts.length > 0 ? accounts.map((a) => a.id) : null, now);
 
-const lowestOf = (points: Point[]): { value: number; date: string } | null => {
-  if (points.length === 0) return null;
-  let min = points[0];
-  for (const p of points) if (p.balance < min.balance) min = p;
-  return { value: round2(min.balance), date: min.date };
-};
+  // Orizzonte: oggi → vigilia dell'accredito (fine giornata); se è già passata, solo oggi.
+  const eve = addDays(payPeriod.nextPayday, -1);
+  const daysRemaining = Math.max(0, daysBetween(today, eve));
+  const rangeStart = today;
+  const rangeEnd = new Date(Math.max(eve.getTime(), today.getTime()));
+  rangeEnd.setHours(23, 59, 59, 999);
+
+  const bankAccounts = accounts.filter((a) => a.type === 'BANK' && !a.archived);
+  const names = new Map<string, string>();
+  if (bankAccounts.length > 1) {
+    const meta = await prisma.account.findMany({ where: { userId }, select: { id: true, name: true } });
+    for (const m of meta) names.set(m.id, m.name);
+  }
+
+  return {
+    userId, now, today, payPeriod, accounts, currentBalance, rhythm,
+    daysRemaining, rangeStart, rangeEnd, eveDate: isoDay(rangeEnd), bankAccounts,
+    nameOf: (id: string) => names.get(id) ?? 'Conto',
+  };
+}
 
 // Proietta uno scope (null = tutta la liquidità, altrimenti un conto BANK + le sue
-// carte collegate) sul range, con e senza ritmo quotidiano.
-async function projectScope(params: {
-  userId: string;
-  accounts: AccountBalance[];
-  scopeId: string | null;
-  startBalance: number;
-  rangeStart: Date;
-  rangeEnd: Date;
-  rhythm: SpendingRhythm;
-  now: Date;
-}) {
-  const { userId, accounts, scopeId, startBalance, rangeStart, rangeEnd, rhythm, now } = params;
-  const c = await collectProjectionEvents({ userId, accounts, scopeId, rangeStart, rangeEnd, withSuspended: false, now });
+// carte collegate): serie fine giornata solo impegni, con ritmo centrale e alto.
+async function projectScope(ctx: ForecastContext, scopeId: string | null, startBalance: number, rates: Rates, simulated?: Simulated) {
+  const { userId, accounts, rangeStart, rangeEnd, now } = ctx;
+  const c = await collectProjectionEvents({ userId, accounts, scopeId, rangeStart, rangeEnd, withSuspended: false, now, simulated });
   const rhythmEvents = (rate: number) => buildRhythmEvents({
-    rate, shareByAccount: rhythm.shareByAccount, accounts, scopeId,
+    rate, shareByAccount: rates.shareByAccount, accounts, scopeId,
     rangeStart, rangeEnd, ccEvents: c.ccEvents, ccAccountsForCharge: c.ccAccountsForCharge, now,
   });
-  const series = (extra: ReturnType<typeof rhythmEvents>) =>
-    buildProjectedPoints(startBalance, [...c.events, ...extra], rangeStart, rangeEnd);
-
-  const central = rhythmEvents(rhythm.dailyRate);
+  const series = (extra: ReturnType<typeof rhythmEvents>): Cap => {
+    const events = [...c.events, ...extra];
+    return endOfDaySeries(buildProjectedPoints(startBalance, events, rangeStart, rangeEnd), events);
+  };
+  const central = rhythmEvents(rates.dailyRate);
   return {
     collected: c,
     standard: series([]),
     withRhythm: series(central),
+    high: series(rhythmEvents(rates.high)),
     rhythmTotal: central.reduce((s, e) => s + e.amount, 0),
-    // Ritmo alto → saldo più basso.
-    low: rhythm.high > rhythm.low ? series(rhythmEvents(rhythm.high)) : null,
-    high: rhythm.high > rhythm.low ? series(rhythmEvents(rhythm.low)) : null,
   };
 }
+type Scope = Awaited<ReturnType<typeof projectScope>>;
+
+// Liquidità globale + (con più conti BANK) ogni conto BANK attivo.
+async function computeScenario(ctx: ForecastContext, rates: Rates, simulated?: Simulated) {
+  const multi = ctx.bankAccounts.length > 1;
+  const [global, ...scoped] = await Promise.all([
+    projectScope(ctx, null, ctx.currentBalance, rates, simulated),
+    ...(multi ? ctx.bankAccounts.map((a) => projectScope(ctx, a.id, a.balance, rates, simulated)) : []),
+  ]);
+  const byAccount = new Map<string, Scope>(multi ? ctx.bankAccounts.map((a, i) => [a.id, scoped[i]]) : []);
+  return { global, byAccount };
+}
+
+const donorFor = (ctx: ForecastContext, byAccount: Map<string, Scope>, excludeId: string, kind: 'standard' | 'withRhythm', amount: number) =>
+  pickDonor(
+    ctx.bankAccounts.filter((a) => a.id !== excludeId).map((a) => ({ id: a.id, name: ctx.nameOf(a.id), min: minOf(byAccount.get(a.id)![kind]) })),
+    amount,
+  );
 
 export const getForecast = async (req: AuthRequest, res: Response) => {
   try {
@@ -71,80 +108,46 @@ export const getForecast = async (req: AuthRequest, res: Response) => {
     if (cached) return res.json(cached);
 
     const now = new Date();
-    const today = startOfDay(now);
-    const payPeriod = await loadPayPeriod(userId, now);
-    const accounts = await getAccountsWithBalances(userId);
-    const currentBalance = await getLiquidBalance(userId, accounts);
-    const rhythm = await loadSpendingRhythm(userId, payPeriod, accounts.length > 0 ? accounts.map((a) => a.id) : null, now);
-
-    // Orizzonte: oggi → vigilia dell'accredito (fine giornata).
-    const eve = addDays(payPeriod.nextPayday, -1);
-    const daysRemaining = Math.max(0, daysBetween(today, eve));
-    const rangeStart = today;
-    const rangeEnd = new Date(Math.max(eve.getTime(), today.getTime()));
-    rangeEnd.setHours(23, 59, 59, 999);
-
-    const global = await projectScope({
-      userId, accounts, scopeId: null, startBalance: currentBalance,
-      rangeStart, rangeEnd, rhythm, now,
-    });
+    const ctx = await loadForecastContext(userId, now);
+    const { rhythm, daysRemaining, currentBalance } = ctx;
+    const { global, byAccount } = await computeScenario(ctx, rhythm);
 
     const knownIncome = global.collected.projectedIncome;
     const knownExpenses = global.collected.projectedExpense;
-    const hasFuture = daysRemaining > 0;
-    // Stima alla vigilia come waterfall esplicito (coerente con le righe mostrate).
-    // Senza giorni futuri (stipendio domani/oggi) resta il saldo attuale.
-    const standardAtEve = hasFuture ? currentBalance + knownIncome - knownExpenses : currentBalance;
-    const rhythmAtEve = hasFuture ? standardAtEve - global.rhythmTotal : currentBalance;
-    const lastOf = (pts: Point[] | null) => (pts && pts.length > 0 ? pts[pts.length - 1].balance : null);
+    const standardAtEve = currentBalance + knownIncome - knownExpenses;
 
-    // Quanto si può spendere al giorno (oltre agli impegni) senza che la liquidità
-    // scenda mai sotto zero prima dello stipendio: min sui giorni futuri di
-    // saldo_standard(d) / giorni trascorsi da oggi a d.
-    let spendablePerDay: number | null = null;
-    if (hasFuture) {
-      let s = Infinity;
-      global.standard.forEach((p, i) => {
-        if (i === 0) return; // oggi = saldo attuale, nessun giorno di spesa
-        s = Math.min(s, p.balance / i);
+    const verdict = buildVerdict({
+      standard: global.standard, withRhythm: global.withRhythm, high: global.high, basis: rhythm.basis,
+      labelFor: (d) => biggestExpenseLabel(global.collected.events, d),
+    });
+
+    const accountAlerts: object[] = [];
+    for (const a of ctx.bankAccounts) {
+      const s = byAccount.get(a.id);
+      if (!s) continue;
+      const kind = isNegative(s.standard) ? 'standard'
+        : (verdict.state === 'ok' || verdict.state === 'tight') && isNegative(s.withRhythm) ? 'withRhythm' : null;
+      if (!kind) continue;
+      const amount = round2(-minOf(s[kind]));
+      accountAlerts.push({
+        id: a.id, name: ctx.nameOf(a.id),
+        severity: kind === 'standard' ? 'commitments' : 'usual',
+        date: firstNegative(s[kind]), amount,
+        donor: donorFor(ctx, byAccount, a.id, kind, amount),
       });
-      spendablePerDay = Number.isFinite(s) ? round2(Math.max(0, s)) : null;
     }
 
-    // Punto più basso per conto BANK (solo con più conti: con uno solo coincide
-    // con il dato aggregato).
-    const bankAccounts = accounts.filter((a) => a.type === 'BANK' && !a.archived);
-    let accountLows: object[] = [];
-    if (bankAccounts.length > 1 && hasFuture) {
-      const meta = await prisma.account.findMany({
-        where: { id: { in: bankAccounts.map((a) => a.id) } },
-        select: { id: true, name: true, color: true },
-      });
-      const metaById = new Map(meta.map((m) => [m.id, m]));
-      accountLows = await Promise.all(bankAccounts.map(async (a) => {
-        const scoped = await projectScope({
-          userId, accounts, scopeId: a.id, startBalance: a.balance,
-          rangeStart, rangeEnd, rhythm, now,
-        });
-        const std = lowestOf(scoped.standard);
-        const withR = lowestOf(scoped.withRhythm);
-        return {
-          id: a.id,
-          name: metaById.get(a.id)?.name ?? 'Conto',
-          color: metaById.get(a.id)?.color ?? null,
-          balance: round2(a.balance),
-          standardMin: std,
-          rhythmMin: withR,
-        };
-      }));
-    }
+    const categories = await prisma.category.findMany({
+      where: { userId },
+      select: { id: true, name: true, icon: true, color: true, parentId: true, nature: true },
+    });
 
     const result = {
-      payPeriod: serializePayPeriod(payPeriod, now),
-      eveDate: isoDay(eve < today ? today : eve),
+      payPeriod: serializePayPeriod(ctx.payPeriod, now),
+      eveDate: ctx.eveDate,
       daysRemaining,
       currentBalance: round2(currentBalance),
-      known: { income: round2(hasFuture ? knownIncome : 0), expenses: round2(hasFuture ? knownExpenses : 0) },
+      known: { income: round2(knownIncome), expenses: round2(knownExpenses) },
       rhythm: {
         basis: rhythm.basis,
         dailyRate: rhythm.dailyRate,
@@ -153,27 +156,160 @@ export const getForecast = async (req: AuthRequest, res: Response) => {
         periods: rhythm.periods,
         current: rhythm.current,
         topCategories: rhythm.topCategories,
-        remaining: round2(hasFuture ? global.rhythmTotal : 0),
+        remaining: round2(global.rhythmTotal),
       },
       atEve: {
         standard: round2(standardAtEve),
-        withRhythm: round2(rhythmAtEve),
-        // Fascia: con il ritmo più alto/basso dei periodi di confronto.
-        low: hasFuture && global.low ? round2(lastOf(global.low)!) : round2(rhythmAtEve),
-        high: hasFuture && global.high ? round2(lastOf(global.high)!) : round2(rhythmAtEve),
+        withRhythm: round2(standardAtEve - global.rhythmTotal),
       },
-      lowest: {
-        standard: lowestOf(global.standard),
-        withRhythm: lowestOf(global.withRhythm),
-      },
-      spendablePerDay,
-      accounts: accountLows,
+      stages: buildStages(global.standard),
+      verdict,
+      accountAlerts,
+      recoverable: buildRecoverable(rhythm.categoryDaily, categories, daysRemaining),
     };
 
     analyticsCache.set(cacheKey, result);
     res.json(result);
   } catch (error) {
     console.error('Get forecast error:', error);
+    res.status(500).json({ error: 'Errore del server' });
+  }
+};
+
+// ── «Posso permettermelo?» ───────────────────────────────────────────────────
+//
+//   Stesso calcolo di getForecast con in più una spesa ipotetica (mai salvata, mai
+//   cacheata): confronta lo scenario "prima" con quello "dopo".
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+export const simulateForecast = async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.userId!;
+    const { amount, categoryId, date, accountId, replacesUsual } = req.body || {};
+
+    if (!isPositiveAmount(amount)) return res.status(400).json({ error: 'Importo non valido' });
+    if (typeof categoryId !== 'string' || !categoryId) return res.status(400).json({ error: 'Seleziona una categoria' });
+    if (typeof date !== 'string' || !ISO_DAY.test(date)) return res.status(400).json({ error: 'Data non valida' });
+    const [y, m, d] = date.split('-').map(Number);
+    const day = new Date(y, m - 1, d); // giorno locale
+    if (isoDay(day) !== date) return res.status(400).json({ error: 'Data non valida' });
+    if (accountId !== undefined && accountId !== null && typeof accountId !== 'string') {
+      return res.status(400).json({ error: 'Conto non valido' });
+    }
+    if (replacesUsual !== undefined && typeof replacesUsual !== 'boolean') {
+      return res.status(400).json({ error: 'Valore non valido' });
+    }
+    const now = new Date();
+    if (date < isoDay(startOfDay(now))) return res.status(400).json({ error: 'La data non può essere nel passato' });
+
+    const category = await prisma.category.findFirst({
+      where: { id: categoryId, userId, type: 'EXPENSE' },
+      select: { id: true, name: true },
+    });
+    if (!category) return res.status(400).json({ error: 'Categoria non valida' });
+
+    const ctx = await loadForecastContext(userId, now);
+    if (date > ctx.eveDate) return res.status(400).json({ error: 'Oltre lo stipendio non è ancora stimabile' });
+
+    const active = ctx.accounts.filter((a) => !a.archived);
+    let account: AccountBalance | null = null;
+    if (accountId) {
+      account = active.find((a) => a.id === accountId) ?? null;
+      if (!account) return res.status(400).json({ error: 'Conto non valido' });
+    } else if (active.length > 0) {
+      return res.status(400).json({ error: ACCOUNT_REQUIRED_ERROR });
+    }
+
+    const { rhythm, daysRemaining } = ctx;
+    const usualEstimable = rhythm.basis !== 'none';
+    const children = await prisma.category.findMany({ where: { userId, parentId: category.id }, select: { id: true } });
+    const usual = usualInCategory(rhythm.categoryDaily, [category.id, ...children.map((c) => c.id)], daysRemaining);
+
+    let rates: Rates = rhythm;
+    if (replacesUsual && daysRemaining > 0) {
+      // ponytail: la spesa che sostituisce le solite uscite toglie dal ritmo una quota
+      // spalmata su tutti i giorni rimasti (e su tutti i conti in proporzione), non
+      // concentrata nella data scelta. Se serve precisione, togliere giorni dalla serie.
+      const cut = Math.min(amount, usual) / daysRemaining;
+      rates = { ...rhythm, dailyRate: Math.max(0, rhythm.dailyRate - cut), high: Math.max(0, rhythm.high - cut) };
+    }
+
+    const simulated: Simulated = { date: day, amount, accountId: account?.id ?? null, label: category.name };
+    const [before, after] = await Promise.all([computeScenario(ctx, rhythm), computeScenario(ctx, rates, simulated)]);
+
+    // Conto che paga: il conto BANK scelto o, per una carta, il conto collegato
+    // (carta senza conto collegato: nessun controllo per conto).
+    const payingId = !account ? null : account.type === 'BANK' ? account.id : account.linkedAccountId;
+    const payBefore = payingId ? before.byAccount.get(payingId) : undefined;
+    const payAfter = payingId ? after.byAccount.get(payingId) : undefined;
+
+    const hole = (cap: Cap) => ({ date: firstNegative(cap)!, missing: round2(-minOf(cap)) });
+    const issue = (cap: Cap, kind: 'standard' | 'withRhythm') => {
+      const h = hole(cap);
+      return {
+        accountId: payingId!, name: ctx.nameOf(payingId!), date: h.date, amount: h.missing,
+        donor: donorFor(ctx, after.byAccount, payingId!, kind, h.missing),
+      };
+    };
+
+    let outcome: 'yes' | 'yes_but' | 'no';
+    let reason: 'commitments' | 'account' | null = null;
+    let blocking: { date: string; label: string | null; missing: number } | null = null;
+    let accountIssue: ReturnType<typeof issue> | null = null;
+    if (isNegative(after.global.standard)) {
+      outcome = 'no';
+      reason = 'commitments';
+      const h = hole(after.global.standard);
+      blocking = { ...h, label: biggestExpenseLabel(after.global.collected.events, h.date) };
+      if (payAfter && isNegative(payAfter.standard)) accountIssue = issue(payAfter.standard, 'standard');
+    } else if (payAfter && isNegative(payAfter.standard)) {
+      outcome = 'no';
+      reason = 'account';
+      const h = hole(payAfter.standard);
+      blocking = { ...h, label: biggestExpenseLabel(payAfter.collected.events, h.date) };
+      accountIssue = issue(payAfter.standard, 'standard');
+    } else if (usualEstimable && (isNegative(after.global.withRhythm) || (payAfter && isNegative(payAfter.withRhythm)))) {
+      outcome = 'yes_but';
+      if (payAfter && isNegative(payAfter.withRhythm)) accountIssue = issue(payAfter.withRhythm, 'withRhythm');
+    } else {
+      outcome = 'yes';
+    }
+
+    let chargeAfterPayday: string | null = null;
+    if (account?.type === 'CREDIT_CARD') {
+      const due = nextBillingDate(account.billingDay ?? 15, cycleWindowFor(day, effectiveClosingDay(account)).periodEnd);
+      if (due > ctx.rangeEnd) chargeAfterPayday = isoDay(due);
+    }
+
+    const shortfallOf = (cap: Cap) => (isNegative(cap) ? round2(-minOf(cap)) : 0);
+    // Spendibile alla data: globale, limitato dal conto pagante (senza fido).
+    const spendable = (global: Cap, pay: Scope | undefined) =>
+      pay ? Math.min(spendableAt(global, date), spendableAt(pay.standard, date)) : spendableAt(global, date);
+    const maxSpend = spendable(before.global.standard, payBefore);
+
+    res.json({
+      outcome,
+      reason,
+      usualEstimable,
+      highRisk: outcome === 'yes' && usualEstimable && (isNegative(after.global.high) || (!!payAfter && isNegative(payAfter.high))),
+      chargeAfterPayday,
+      eveDate: ctx.eveDate,
+      limit: {
+        until: buildStages(before.global.standard).find((s) => s.until >= date)!.until,
+        before: maxSpend,
+        after: spendable(after.global.standard, payAfter),
+      },
+      shortfall: { before: shortfallOf(before.global.withRhythm), after: shortfallOf(after.global.withRhythm) },
+      redDate: { before: firstNegative(before.global.withRhythm), after: firstNegative(after.global.withRhythm) },
+      surplus: outcome === 'yes' && usualEstimable ? round2(lastOf(after.global.withRhythm)) : null,
+      blocking,
+      maxSpend,
+      accountIssue,
+      usualInCategory: usual,
+    });
+  } catch (error) {
+    console.error('Simulate forecast error:', error);
     res.status(500).json({ error: 'Errore del server' });
   }
 };

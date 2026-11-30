@@ -60,7 +60,7 @@ export const WIDGET_REGISTRY: WidgetDef[] = [
   {
     id: 'can-spend',
     title: 'Puoi spendere',
-    description: 'Quanto puoi spendere al giorno fino al prossimo stipendio.',
+    description: 'Quanto puoi spendere in tutto fino al prossimo stipendio.',
     defaultEnabled: true,
     slot: 'tile',
     size: 'half',

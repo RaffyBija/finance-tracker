@@ -53,6 +53,9 @@ export interface SpendingRhythm {
   // Quota della spesa variabile per conto ('none' = transazioni senza conto).
   shareByAccount: Record<string, number>;
   topCategories: RhythmCategory[];
+  // Spesa variabile al giorno per OGNI categoria (chiave categoryId, 'uncategorized'
+  // per le righe senza categoria), non arrotondata.
+  categoryDaily: Record<string, number>;
 }
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
@@ -172,6 +175,9 @@ export function estimateRhythm(
       share: baseTotal > 0 ? round2(total / baseTotal) : 0,
     }));
 
+  const categoryDaily: Record<string, number> = {};
+  for (const [k, { total }] of byCat) categoryDaily[k] = total / baseDays;
+
   return {
     basis,
     dailyRate: round2(dailyRate),
@@ -181,6 +187,7 @@ export function estimateRhythm(
     current,
     shareByAccount,
     topCategories,
+    categoryDaily,
   };
 }
 

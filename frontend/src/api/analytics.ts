@@ -1,9 +1,16 @@
 import api from './client';
-import type { Forecast, PayPeriod, SpendingAnalysis, NetWorthNow } from '../types';
+import type {
+  Forecast, ForecastSimulation, ForecastSimulationInput, PayPeriod, SpendingAnalysis, NetWorthNow,
+} from '../types';
 
 export const analyticsAPI = {
   getForecast: async (): Promise<Forecast> => {
     const { data } = await api.get('/analytics/forecast');
+    return data;
+  },
+
+  simulateForecast: async (body: ForecastSimulationInput): Promise<ForecastSimulation> => {
+    const { data } = await api.post('/analytics/forecast/simulate', body);
     return data;
   },
 

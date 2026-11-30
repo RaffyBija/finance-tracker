@@ -6,3 +6,6 @@ export function clampInt(raw: unknown, def: number, min: number, max: number): n
   const value = Number.isFinite(n) ? n : def;
   return Math.min(Math.max(value, min), max);
 }
+
+// Importo da body: numero finito, almeno 1 centesimo, sotto il tetto della colonna Decimal.
+export const isPositiveAmount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && Math.round(v * 100) > 0 && Math.round(v * 100) < 1e10;

@@ -8,13 +8,14 @@ import ForecastView from './ForecastView';
 // Due modalità mutuamente esclusive, così l'utente non vede mai due saldi futuri
 // che competono affiancati:
 //   • Impegni certi    → solo ricorrenti + pianificate + debito CC (orizzonte 1/3/6/12M o range)
-//   • Stima realistica → impegni certi + spese abituali stimate (fine mese corrente)
+//   • Stima realistica (default) → quanto si può spendere in tutto fino al prossimo
+//     stipendio, e se con le spese abituali ci si arriva
 // Entrambe partono dalla stessa liquidità reale (vedi getLiquidBalance lato backend).
 
 type Mode = 'committed' | 'realistic';
 
 export default function BalanceOutlookCard() {
-  const [mode, setMode] = useState<Mode>('committed');
+  const [mode, setMode] = useState<Mode>('realistic');
 
   return (
     <div className="projection-card" data-tour="dashboard-outlook">

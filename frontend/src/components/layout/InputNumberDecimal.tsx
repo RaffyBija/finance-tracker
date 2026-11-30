@@ -25,6 +25,8 @@ interface InputDecimalProps<T extends object> {
   /** Nasconde visivamente la label mantenendola per gli screen reader
    *  (campi in riga, es. importi delle righe di una transazione divisa). */
   hideLabel?: boolean;
+  /** Committa il valore a ogni digitazione invece che solo al blur (ricalcoli in diretta). */
+  live?: boolean;
 }
 
 export const InputDecimal = <T extends object>({
@@ -40,6 +42,7 @@ export const InputDecimal = <T extends object>({
   hero = false,
   currency,
   hideLabel = false,
+  live = false,
 }: InputDecimalProps<T>) => {
   const current = (formData as Record<string, unknown>)[field];
   const toRaw = (v: unknown) =>
@@ -95,7 +98,16 @@ export const InputDecimal = <T extends object>({
     <input
       type="text"
       value={rawAmount}
-      onChange={(e) => setRawAmount(handleNormalizeNumberInput(e.target.value))}
+      onChange={(e) => {
+        const next = handleNormalizeNumberInput(e.target.value);
+        setRawAmount(next);
+        if (live) {
+          const parsed = Number(next.replace(',', '.')) || 0;
+          // Modifica nostra, non esterna: la sync non deve riscrivere il testo ("12,").
+          lastSyncedRef.current = parsed;
+          setFormData({ ...formData, [field]: parsed } as T);
+        }
+      }}
       onBlur={handleFixNumberInput}
       onFocus={(e) => {
         if (e.target.value === '0') setRawAmount('');
