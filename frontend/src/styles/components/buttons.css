@@ -420,11 +420,14 @@
 /* ============================================================
    DARK MODE
    ============================================================ */
-.dark .btn-secondary {
+/* `.btn.btn-secondary`: l'@apply replica qui anche gli override scuri di index.css
+   (.dark .bg-neutral-100 / .text-neutral-700), che a parità di specificità vincevano
+   e confondevano il bottone col fondo delle card. */
+.dark .btn.btn-secondary {
   background-color: #44403c;
   color: #e7e5e4;
 }
-.dark .btn-secondary:hover { background-color: #57534e; }
+.dark .btn.btn-secondary:hover { background-color: #57534e; }
 
 .dark .btn-ghost { color: #d6d3d1; }
 .dark .btn-ghost:hover { background-color: #44403c; }

@@ -333,7 +333,7 @@ export default function AffordModal({ onClose }: { onClose: () => void }) {
         {usual && usual.usualInCategory > 0 && (
           <div className="afford-usual">
             <p>
-              Di solito spendi circa {formatCurrency(usual.usualInCategory)} in {category?.name} fino {withArticle('al', usual.eveDate)}.
+              Fino {withArticle('al', usual.eveDate)} ti restano circa {formatCurrency(usual.usualInCategory)} di spese abituali in {usual.usualGroupName}.
             </p>
             <label className="form-checkbox-row">
               <input

@@ -224,7 +224,6 @@ describe('getForecast', () => {
       stages: [{ until: '2026-11-29', amount: 200 }],
       verdict: { state: 'ok', shortfall: 0, redDate: null, surplus: 105, blockingLabel: null },
       accountAlerts: [],
-      recoverable: [{ categoryId: 'food', name: 'Spesa', expected: 95 }],
     });
     for (const k of ['spendablePerDay', 'lowest']) expect(out).not.toHaveProperty(k);
     // Un solo conto INCOME_BILLS: modalità single, niente margine né risparmi.

@@ -273,6 +273,17 @@ export interface SpendingRhythmStats {
   topCategories: RhythmCategory[];
 }
 
+// Spesa di sempre (macro-categoria) nel periodo di paga in corso.
+export interface UsualGroup {
+  id: string;
+  name: string;
+  color: string | null;
+  icon: string | null;
+  usual: number;     // di solito in un periodo
+  spent: number;     // già speso nel periodo in corso
+  remaining: number; // ancora da spendere fino allo stipendio
+}
+
 export interface ProjectionRhythm extends SpendingRhythmStats {
   appliedRate: number;
   override: boolean;
@@ -773,13 +784,16 @@ export interface Forecast {
   // Da qui in giù tutto si riferisce al gruppo spendibile.
   currentBalance: number;
   known: { income: number; expenses: number };
-  rhythm: SpendingRhythmStats & { remaining: number };
+  rhythm: SpendingRhythmStats & {
+    remaining: number;
+    // null senza almeno un periodo chiuso: allora conta tutta la spesa variabile.
+    usual: { groups: UsualGroup[]; remaining: number; oneOffSpent: number } | null;
+  };
   atEve: { standard: number; withRhythm: number };
   // Quanto si può spendere in totale (cumulato da oggi) fino a `until`; almeno una voce.
   stages: { until: string; amount: number }[];
   verdict: ForecastVerdict;
   accountAlerts: ForecastAccountAlert[];
-  recoverable: { categoryId: string; name: string; icon: string | null; color: string | null; expected: number }[];
   // Minimo previsto dei conti "Entrate e addebiti" (solo split), uscite senza conto incluse.
   margin: { amount: number; accountNames: string[]; unassigned: number; date: string | null; donor: ForecastDonor | null } | null;
   savings: { amount: number; accountNames: string[] } | null;
@@ -811,7 +825,8 @@ export interface ForecastSimulation {
   blocking: { date: string; label: string | null; missing: number } | null;
   maxSpend: number;
   accountIssue: { accountId: string; name: string; date: string; amount: number; donor: ForecastDonor | null } | null;
-  usualInCategory: number;
+  usualInCategory: number; // spese abituali ancora da fare nella macro della categoria
+  usualGroupName: string;
   // Gruppo su cui vale l'esito: quello del conto pagante.
   scope: 'spendable' | 'margin' | 'savings';
   scopeNames: string[];
