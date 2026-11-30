@@ -1,0 +1,394 @@
+/* ============================================
+   WIDGET "PUOI SPENDERE" + "POSSO PERMETTERMELO?"
+   Registro tipografico: la cifra parla, il resto sono righe. Niente riquadri
+   tinti: il tono vive sul testo (icona + colore), mai solo sul colore.
+   CSS esplicito (no @apply) così gli override .dark non vengono "baked".
+   ============================================ */
+
+.spend {
+  padding: 1.25rem 1.25rem 0.25rem;
+}
+
+.spend-title {
+  margin: 0;
+  white-space: nowrap;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #57534e;
+}
+
+.spend-period {
+  margin-top: 0.125rem;
+  font-size: 0.8125rem;
+  color: #78716c;
+  font-variant-numeric: tabular-nums;
+}
+
+.spend-link {
+  font-weight: 600;
+  color: #0f766e;
+}
+.spend-link:hover { text-decoration: underline; }
+
+.spend-empty {
+  padding: 1rem 0 1.25rem;
+  font-size: 0.875rem;
+  color: #78716c;
+}
+
+/* ── Corpo: colonna principale + colonna "fuori dallo spendibile" ── */
+.spend-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 1rem;
+}
+
+.spend-aside {
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border: 0 solid #f5f5f4;
+  border-top-width: 1px;
+}
+
+@media (min-width: 900px) {
+  .spend { padding: 1.5rem 1.5rem 0.25rem; }
+  .spend-body.has-aside {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 2.5rem;
+  }
+  .spend-body.has-aside .spend-aside {
+    margin-top: 0;
+    padding-top: 0;
+    padding-left: 2.5rem;
+    border-top-width: 0;
+    border-left-width: 1px;
+  }
+}
+
+/* ── Cifra ── */
+.spend-figure {
+  font-size: 2.5rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: #1c1917;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 900px) {
+  .spend-figure { font-size: 3rem; }
+}
+
+.spend-stage {
+  margin-top: 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: #57534e;
+  font-variant-numeric: tabular-nums;
+}
+.spend-stage + .spend-stage { margin-top: 0.125rem; }
+.spend-stage strong,
+.spend-stage-today {
+  font-weight: 600;
+  color: #1c1917;
+}
+
+/* Conti che compongono la cifra */
+.spend-accounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  margin-top: 0.875rem;
+  font-size: 0.8125rem;
+  color: #57534e;
+}
+.spend-accounts li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+.spend-accounts-amount {
+  font-weight: 500;
+  color: #292524;
+  font-variant-numeric: tabular-nums;
+}
+.spend-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+/* ── Esito: una riga, icona + colore sul testo (usata anche nel simulatore) ── */
+.spend-verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-top: 1.25rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.spend-verdict svg {
+  flex-shrink: 0;
+  margin-top: 0.125rem;
+}
+.spend-verdict.is-ok      { color: #047857; }
+.spend-verdict.is-warn    { color: #b45309; }
+.spend-verdict.is-danger  { color: #b91c1c; }
+.spend-verdict.is-neutral { color: #57534e; }
+
+/* Unico ingresso al simulatore: a tutta larghezza su mobile, compatto da tablet */
+.spend-ask {
+  margin-top: 1rem;
+  width: 100%;
+  justify-content: center;
+}
+@media (min-width: 541px) {
+  .spend-ask { width: auto; }
+}
+
+.spend-cover {
+  margin: 0.25rem 0 0 1.5rem;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: #57534e;
+  font-variant-numeric: tabular-nums;
+}
+.spend-cover strong { font-weight: 600; color: #1c1917; }
+
+/* ── Righe da registro ── */
+.spend-section + .spend-section { margin-top: 1.25rem; }
+.spend-main > .spend-section { margin-top: 1.5rem; }
+
+.spend-caption {
+  margin: 0 0 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: #78716c;
+}
+
+.spend-ledger > li {
+  padding: 0.5rem 0;
+}
+.spend-ledger > li + li { border-top: 1px solid #f5f5f4; }
+
+.spend-ledger-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.875rem;
+  color: #292524;
+}
+.spend-ledger-row > span:first-child { min-width: 0; }
+
+.spend-ledger-amount {
+  flex-shrink: 0;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: #1c1917;
+}
+.spend-ledger-amount.is-negative { color: #dc2626; }
+.spend-ledger-amount.is-warn     { color: #b45309; }
+.spend-ledger-amount.is-muted    { font-weight: 500; color: #78716c; }
+
+.spend-ledger-meta {
+  margin-top: 0.125rem;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: #78716c;
+  font-variant-numeric: tabular-nums;
+}
+
+.spend-recover-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Scadenze arretrate: riga con "Registra" (widget e simulatore) */
+.overdue-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.875rem;
+  color: #292524;
+}
+.overdue-row > .btn { flex-shrink: 0; }
+
+/* ── Come si calcola ── */
+.spend-details {
+  margin-top: 1.25rem;
+  border-top: 1px solid #f5f5f4;
+}
+.spend-details > summary {
+  padding: 0.75rem 0;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: #78716c;
+  cursor: pointer;
+}
+.spend-details > summary:hover { color: #44403c; }
+.spend-details[open] > summary { padding-bottom: 0.25rem; }
+
+.spend-calc {
+  max-width: 34rem;
+  padding-bottom: 1rem;
+}
+.spend-calc > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.375rem 0;
+  font-size: 0.8125rem;
+  color: #57534e;
+}
+.spend-calc > div.is-start { font-weight: 600; color: #292524; }
+.spend-calc > div.is-total {
+  margin-top: 0.125rem;
+  border-top: 1px solid #e7e5e4;
+  font-weight: 600;
+  color: #292524;
+}
+.spend-calc dt { min-width: 0; }
+.spend-calc dd {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.spend-calc dd.is-negative { color: #dc2626; }
+
+/* ── Posso permettermelo? ── */
+.afford-head {
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  color: #57534e;
+  font-variant-numeric: tabular-nums;
+}
+.afford-head strong { font-weight: 600; color: #1c1917; }
+
+.afford-result {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.afford-result:empty { display: none; }
+
+.afford-calculating {
+  font-size: 0.875rem;
+  color: #78716c;
+}
+
+.afford-outcome { scroll-margin: 1rem 0 7rem; }
+.afford-outcome > .spend-verdict { margin-top: 0; }
+
+.afford-note {
+  margin: 0.25rem 0 0 1.5rem;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: #57534e;
+  font-variant-numeric: tabular-nums;
+}
+.afford-result > .afford-note { margin-left: 0; }
+.afford-note:empty { display: none; }
+.afford-note.is-strong { font-weight: 600; color: #292524; }
+.afford-note.is-warn   { color: #b45309; }
+.afford-note.is-danger { color: #b91c1c; }
+
+.afford-table {
+  width: 100%;
+  margin-top: 0.75rem;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+.afford-table th,
+.afford-table td {
+  padding: 0.5rem 0 0.5rem 0.5rem;
+  border-bottom: 1px solid #f5f5f4;
+  text-align: right;
+  vertical-align: top;
+}
+.afford-table thead th { font-weight: 500; color: #78716c; }
+.afford-table tbody th {
+  padding-left: 0;
+  text-align: left;
+  font-weight: 500;
+  color: #57534e;
+}
+.afford-table td {
+  white-space: nowrap;
+  font-weight: 600;
+  color: #292524;
+}
+.afford-table td.is-negative { color: #dc2626; }
+
+.afford-usual {
+  border-top: 1px solid #f5f5f4;
+  padding-top: 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: #57534e;
+}
+
+/* ── Dark ── */
+.dark .spend-title { color: #d6d3d1; }
+.dark .spend-period,
+.dark .spend-empty,
+.dark .spend-caption,
+.dark .spend-ledger-meta,
+.dark .spend-details > summary,
+.dark .afford-calculating,
+.dark .afford-table thead th { color: #a8a29e; }
+.dark .spend-details > summary:hover { color: #e7e5e4; }
+.dark .spend-link { color: #2dd4bf; }
+.dark .spend-aside,
+.dark .spend-calc > div.is-total,
+.dark .spend-details,
+.dark .spend-ledger > li + li,
+.dark .afford-usual,
+.dark .afford-table th,
+.dark .afford-table td { border-color: #44403c; }
+.dark .spend-figure { color: #f5f5f4; }
+.dark .spend-ledger-amount.is-negative,
+.dark .spend-calc dd.is-negative,
+.dark .afford-table td.is-negative { color: #f87171; }
+.dark .spend-stage,
+.dark .spend-accounts,
+.dark .spend-cover,
+.dark .spend-calc > div,
+.dark .afford-head,
+.dark .afford-note,
+.dark .afford-usual,
+.dark .afford-table tbody th { color: #d6d3d1; }
+.dark .spend-stage strong,
+.dark .spend-stage-today,
+.dark .spend-accounts-amount,
+.dark .spend-cover strong,
+.dark .spend-ledger-row,
+.dark .spend-ledger-amount,
+.dark .spend-calc > div.is-start,
+.dark .spend-calc > div.is-total,
+.dark .overdue-row,
+.dark .afford-head strong,
+.dark .afford-note.is-strong,
+.dark .afford-table td { color: #f5f5f4; }
+.dark .spend-ledger-amount.is-muted { color: #a8a29e; }
+.dark .spend-ledger-amount.is-warn,
+.dark .afford-note.is-warn,
+.dark .spend-verdict.is-warn    { color: #fbbf24; }
+.dark .spend-verdict.is-ok      { color: #34d399; }
+.dark .spend-verdict.is-danger,
+.dark .afford-note.is-danger    { color: #f87171; }
+.dark .spend-verdict.is-neutral { color: #d6d3d1; }
+/* Bottoni secondari sulla card scura: il secondario di default si confonde col fondo */
+.dark .spend-ask,
+.dark .overdue-row > .btn { background-color: #44403c; color: #f5f5f4; }
+.dark .spend-ask:hover,
+.dark .overdue-row > .btn:hover { background-color: #57534e; }

@@ -7,7 +7,8 @@ import FormError from '../shared/FormError';
 import { useFormValidation } from '../../hooks/useFormValidation';
 import { useCreateAccount, useUpdateAccount, useAccounts } from '../../hooks/useAccounts';
 import { useToast } from '../../contexts/ToastContext';
-import type { Account, CreateAccountDTO, AccountType } from '../../types';
+import type { Account, AccountRole, CreateAccountDTO, AccountType } from '../../types';
+import { ACCOUNT_ROLES } from '../../utils/accountRole';
 import { apiError } from '../../utils/apiError';
 import axios from 'axios';
 
@@ -42,6 +43,7 @@ interface FormData {
   billingDay: string;
   closingDay: string;
   linkedAccountId: string;
+  role: AccountRole;
 }
 
 export default function AccountFormModal({ isOpen, onClose, editingAccount }: AccountFormModalProps) {
@@ -61,6 +63,7 @@ export default function AccountFormModal({ isOpen, onClose, editingAccount }: Ac
     billingDay: '',
     closingDay: CLOSING_END_OF_MONTH,
     linkedAccountId: '',
+    role: 'INCOME_BILLS',
   });
   const [submitError, setSubmitError] = useState<string | null>(null);
   // Le opzioni avanzate (giorno di chiusura ciclo) sono nascoste di default: la
@@ -80,6 +83,7 @@ export default function AccountFormModal({ isOpen, onClose, editingAccount }: Ac
       billingDay: editingAccount?.billingDay != null ? String(editingAccount.billingDay) : '',
       closingDay: editingAccount?.closingDay != null ? String(editingAccount.closingDay) : CLOSING_END_OF_MONTH,
       linkedAccountId: editingAccount?.linkedAccountId ?? '',
+      role: editingAccount?.role ?? 'INCOME_BILLS',
     });
     setSubmitError(null);
     // Apri le avanzate solo se la carta ha un giorno di chiusura fisso (≠ fine mese).
@@ -126,6 +130,7 @@ export default function AccountFormModal({ isOpen, onClose, editingAccount }: Ac
       ...(isCC && formData.billingDay && { billingDay: Number(formData.billingDay) }),
       ...(isCC && formData.closingDay && { closingDay: Number(formData.closingDay) }),
       ...(isCC && formData.linkedAccountId && { linkedAccountId: formData.linkedAccountId }),
+      ...(!isCC && { role: formData.role }),
     };
 
     try {
@@ -201,6 +206,27 @@ export default function AccountFormModal({ isOpen, onClose, editingAccount }: Ac
           />
           <FieldError message={errors.name} />
         </div>
+
+        {/* Uso del conto: decide cosa entra in "Puoi spendere" (le carte seguono il collegato). */}
+        {!isCC && (
+          <div className="form-group">
+            <span className="form-label" id="account-role-label">Uso del conto</span>
+            <div className="form-button-group account-role-group" role="group" aria-labelledby="account-role-label">
+              {ACCOUNT_ROLES.map((r) => (
+                <button
+                  key={r.value}
+                  type="button"
+                  aria-pressed={formData.role === r.value}
+                  className={`btn-toggle ${formData.role === r.value ? 'btn-toggle-active' : 'btn-toggle-inactive'}`}
+                  onClick={() => set('role', r.value)}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
+            <p className="form-help">{ACCOUNT_ROLES.find((r) => r.value === formData.role)?.help}</p>
+          </div>
+        )}
 
         {/* Colore */}
         <div className="form-group">

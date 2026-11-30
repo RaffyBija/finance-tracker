@@ -147,16 +147,23 @@ export const getAccount = async (req: AuthRequest, res: Response) => {
   }
 };
 
+// Uso del conto (AccountRole): assente = invariato/default, altrimenti uno dei tre valori.
+const ROLES = ['INCOME_BILLS', 'SPENDING', 'SAVINGS'];
+const isValidRole = (role: unknown) => role === undefined || ROLES.includes(role as string);
+
 export const createAccount = async (req: AuthRequest, res: Response) => {
   try {
     const userId = req.userId!;
-    const { name, type, color, icon, openingBalance, creditLimit, billingDay, closingDay, linkedAccountId } = req.body;
+    const { name, type, color, icon, openingBalance, creditLimit, billingDay, closingDay, linkedAccountId, role } = req.body;
 
     if (!name?.trim()) {
       return res.status(400).json({ error: 'Nome conto obbligatorio' });
     }
     if (!type || (type !== 'BANK' && type !== 'CREDIT_CARD')) {
       return res.status(400).json({ error: 'Tipo non valido (BANK o CREDIT_CARD)' });
+    }
+    if (type === 'BANK' && !isValidRole(role)) {
+      return res.status(400).json({ error: 'Uso del conto non valido' });
     }
     if (type === 'CREDIT_CARD' && billingDay !== undefined) {
       const day = Number(billingDay);
@@ -201,6 +208,7 @@ export const createAccount = async (req: AuthRequest, res: Response) => {
         billingDay:   type === 'CREDIT_CARD' && billingDay   ? Number(billingDay)   : null,
         closingDay:   type === 'CREDIT_CARD' && closingDay   ? Number(closingDay)   : null,
         linkedAccountId: type === 'CREDIT_CARD' && linkedAccountId ? linkedAccountId : null,
+        ...(type === 'BANK' && role !== undefined && { role }),
       },
     });
 
@@ -223,11 +231,16 @@ export const updateAccount = async (req: AuthRequest, res: Response) => {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     // openingBalance NON è modificabile: è la configurazione di partenza. Il saldo si
     // cambia solo con transazioni, così resta tracciabile e non manipolabile a forza.
-    const { name, color, icon, creditLimit, billingDay, closingDay, linkedAccountId } = req.body;
+    const { name, color, icon, creditLimit, billingDay, closingDay, linkedAccountId, role } = req.body;
 
     const existing = await prisma.account.findFirst({ where: { id, userId } });
     if (!existing) {
       return res.status(404).json({ error: 'Conto non trovato' });
+    }
+    // Il ruolo vale solo per i conti BANK: per le carte si ignora.
+    const isBank = existing.type === 'BANK';
+    if (isBank && !isValidRole(role)) {
+      return res.status(400).json({ error: 'Uso del conto non valido' });
     }
 
     if (name && name.trim() !== existing.name) {
@@ -267,6 +280,7 @@ export const updateAccount = async (req: AuthRequest, res: Response) => {
         ...(billingDay  !== undefined && { billingDay:  billingDay  ? Number(billingDay)  : null }),
         ...(closingDay  !== undefined && { closingDay:  closingDay  ? Number(closingDay)  : null }),
         ...(linkedAccountId !== undefined && { linkedAccountId: linkedAccountId ?? null }),
+        ...(isBank && role !== undefined && { role }),
       },
     });
 

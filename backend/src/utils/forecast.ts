@@ -132,3 +132,52 @@ export const usualInCategory = (
   categoryIds: string[],
   daysRemaining: number,
 ): number => round2(categoryIds.reduce((s, id) => s + (categoryDaily[id] ?? 0), 0) * daysRemaining);
+
+// ── Gruppi di conti («Uso del conto») ────────────────────────────────────────
+
+export type Role = 'INCOME_BILLS' | 'SPENDING' | 'SAVINGS';
+
+// Una porzione di proiezione (un conto BANK con le sue carte, o le uscite senza
+// conto): le serie si sommano giorno per giorno per ottenere quella di un gruppo.
+export type Part<E = unknown> = {
+  standard: Cap; withRhythm: Cap; high: Cap;
+  rhythmTotal: number; income: number; expense: number; events: E[];
+};
+
+const addCap = (a: Cap, b: Cap): Cap => a.map((p, i) => ({ date: p.date, balance: p.balance + b[i].balance }));
+
+// `dates`: serie di riferimento per le date (serve anche con zero porzioni).
+export function sumParts<E>(dates: Cap, parts: Part<E>[]): Part<E> {
+  const zero = dates.map((p) => ({ date: p.date, balance: 0 }));
+  return parts.reduce<Part<E>>((acc, p) => ({
+    standard: addCap(acc.standard, p.standard),
+    withRhythm: addCap(acc.withRhythm, p.withRhythm),
+    high: addCap(acc.high, p.high),
+    rhythmTotal: acc.rhythmTotal + p.rhythmTotal,
+    income: acc.income + p.income,
+    expense: acc.expense + p.expense,
+    events: [...acc.events, ...p.events],
+  }), { standard: zero, withRhythm: zero, high: zero, rhythmTotal: 0, income: 0, expense: 0, events: [] });
+}
+
+// Da chi prendere i soldi, per ruolo del conto in difficoltà (il margine usa INCOME_BILLS).
+// Margine e conti bills non pescano mai dai conti SPENDING: sono già mostrati come spendibili.
+export const DONOR_ORDER: Record<Role, Role[]> = {
+  SPENDING: ['SPENDING', 'INCOME_BILLS', 'SAVINGS'],
+  INCOME_BILLS: ['INCOME_BILLS', 'SAVINGS'],
+  SAVINGS: ['INCOME_BILLS', 'SPENDING', 'SAVINGS'],
+};
+
+// Prima fascia di ruolo con un donatore sufficiente; dentro la fascia pickDonor.
+export function pickDonorByRole<T extends { id: string; name: string; min: number; role: Role }>(
+  candidates: T[],
+  forRole: Role,
+  amount: number,
+  exclude: Set<string>,
+): { id: string; name: string } | null {
+  for (const role of DONOR_ORDER[forRole]) {
+    const d = pickDonor(candidates.filter((c) => c.role === role && !exclude.has(c.id)), amount);
+    if (d) return d;
+  }
+  return null;
+}

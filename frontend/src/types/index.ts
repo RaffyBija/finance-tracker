@@ -664,6 +664,8 @@ export interface AlertPopUp{
 // Account types
 export type AccountType = 'BANK' | 'CREDIT_CARD';
 
+export type AccountRole = 'INCOME_BILLS' | 'SPENDING' | 'SAVINGS';
+
 export interface Account {
   id: string;
   userId: string;
@@ -672,6 +674,7 @@ export interface Account {
   color: string;
   icon?: string;
   isDefault: boolean;
+  role: AccountRole;       // uso del conto (conta per i BANK; le carte seguono il collegato)
   openingBalance: number;
   creditLimit?: number | null;
   billingDay?: number | null;
@@ -712,6 +715,7 @@ export interface CreateAccountDTO {
   billingDay?: number;
   closingDay?: number;
   linkedAccountId?: string;
+  role?: AccountRole;
 }
 
 export interface UpdateAccountDTO {
@@ -723,11 +727,12 @@ export interface UpdateAccountDTO {
   billingDay?: number | null;
   closingDay?: number | null;
   linkedAccountId?: string | null;
+  role?: AccountRole;
 }
 
 // Analytics
 
-// Stima fino al prossimo stipendio (card dashboard "Stima realistica").
+// Stima fino al prossimo stipendio (widget dashboard "Puoi spendere").
 export interface ForecastVerdict {
   state: 'ok' | 'tight' | 'risk' | 'uncovered' | 'unknown';
   shortfall: number;             // >0 solo per risk / uncovered
@@ -750,10 +755,22 @@ export interface ForecastAccountAlert {
   donor: ForecastDonor | null;
 }
 
+export interface ForecastAccount {
+  id: string;
+  name: string;
+  color: string | null;
+  role: AccountRole;
+  balance: number;
+}
+
 export interface Forecast {
   payPeriod: PayPeriod;
   eveDate: string;         // giorno prima dell'accredito
   daysRemaining: number;   // giorni da domani alla vigilia inclusa
+  // 'split' se c'è almeno un conto "Spese quotidiane": lo spendibile è quel gruppo.
+  mode: 'split' | 'single';
+  accounts: ForecastAccount[];   // conti BANK non archiviati
+  // Da qui in giù tutto si riferisce al gruppo spendibile.
   currentBalance: number;
   known: { income: number; expenses: number };
   rhythm: SpendingRhythmStats & { remaining: number };
@@ -763,6 +780,12 @@ export interface Forecast {
   verdict: ForecastVerdict;
   accountAlerts: ForecastAccountAlert[];
   recoverable: { categoryId: string; name: string; icon: string | null; color: string | null; expected: number }[];
+  // Minimo previsto dei conti "Entrate e addebiti" (solo split), uscite senza conto incluse.
+  margin: { amount: number; accountNames: string[]; unassigned: number; date: string | null; donor: ForecastDonor | null } | null;
+  savings: { amount: number; accountNames: string[] } | null;
+  // Solo con verdict risk/uncovered: da dove prendere quanto manca.
+  cover: { source: 'margin' | 'savings'; name: string; amount: number }[];
+  unassigned: { label: string; amount: number; date: string }[];
 }
 
 // "Posso permettermelo?": simulazione di una spesa ipotetica (non salva nulla).
@@ -789,6 +812,11 @@ export interface ForecastSimulation {
   maxSpend: number;
   accountIssue: { accountId: string; name: string; date: string; amount: number; donor: ForecastDonor | null } | null;
   usualInCategory: number;
+  // Gruppo su cui vale l'esito: quello del conto pagante.
+  scope: 'spendable' | 'margin' | 'savings';
+  scopeNames: string[];
+  // Un altro gruppo (o conto) che resta scoperto anche se questa spesa è sostenibile.
+  otherShortfall: { name: string; amount: number; date: string; kind: 'commitments' | 'usual' } | null;
 }
 
 // ── Analisi spese (sezione Analisi) ──

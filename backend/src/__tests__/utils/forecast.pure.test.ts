@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('../../utils/prisma', () => ({ default: {} }));
 
 import { buildProjectedPoints } from '../../utils/projection';
-import { endOfDaySeries, buildStages, buildVerdict, buildRecoverable, pickDonor, type Cap } from '../../utils/forecast';
+import { endOfDaySeries, buildStages, buildVerdict, buildRecoverable, pickDonor, pickDonorByRole, sumParts, round2, type Cap } from '../../utils/forecast';
 
 type Ev = { date: Date; amount: number; type: 'INCOME' | 'EXPENSE'; label?: string };
 const day = (n: number) => new Date(2026, 10, n);
@@ -73,5 +73,34 @@ describe('pickDonor', () => {
     expect(pickDonor([{ id: 'a', name: 'A', min: 50 }, { id: 'b', name: 'B', min: 200 }, { id: 'c', name: 'C', min: 120 }], 100))
       .toEqual({ id: 'b', name: 'B' });
     expect(pickDonor([{ id: 'a', name: 'A', min: 50 }], 100)).toBeNull();
+  });
+});
+
+describe('gruppi per uso del conto', () => {
+  it('sumParts somma le serie giorno per giorno e concatena gli eventi', () => {
+    const part = (b: number[], expense: number) => {
+      const cap = b.map((balance, i) => ({ date: `d${i}`, balance }));
+      return { standard: cap, withRhythm: cap, high: cap, rhythmTotal: 1, income: 0, expense, events: [expense] };
+    };
+    const sum = sumParts([{ date: 'd0', balance: 9 }, { date: 'd1', balance: 9 }], [part([424.25, 424.25], 0), part([3.8, 83.8], 5)]);
+    expect(sum.standard.map((p) => round2(p.balance))).toEqual([428.05, 508.05]);
+    expect(sum).toMatchObject({ rhythmTotal: 2, expense: 5, events: [0, 5] });
+    expect(sumParts([{ date: 'd0', balance: 9 }], []).standard).toEqual([{ date: 'd0', balance: 0 }]);
+  });
+
+  it('pickDonorByRole: prima la fascia di ruolo, mai sé stesso', () => {
+    const c = [
+      { id: 'I', name: 'Intesa', role: 'INCOME_BILLS' as const, min: 500 },
+      { id: 'P', name: 'PostePay', role: 'SPENDING' as const, min: 100 },
+      { id: 'K', name: 'Contanti', role: 'SPENDING' as const, min: 60 },
+      { id: 'S', name: 'Salvadanaio', role: 'SAVINGS' as const, min: 300 },
+    ];
+    expect(pickDonorByRole(c, 'SPENDING', 50, new Set(['K']))?.id).toBe('P');
+    expect(pickDonorByRole(c, 'SPENDING', 200, new Set(['K']))?.id).toBe('I');
+    expect(pickDonorByRole(c, 'INCOME_BILLS', 200, new Set(['I']))?.id).toBe('S');
+    expect(pickDonorByRole(c, 'SAVINGS', 400, new Set(['S']))?.id).toBe('I');
+    // Margine e conti bills non pescano mai dai conti SPENDING.
+    expect(pickDonorByRole(c, 'INCOME_BILLS', 50, new Set(['I', 'S']))).toBeNull();
+    expect(pickDonorByRole(c, 'SAVINGS', 600, new Set(['S']))).toBeNull();
   });
 });

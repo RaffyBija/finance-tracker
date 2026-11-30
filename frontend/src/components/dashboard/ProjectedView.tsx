@@ -5,7 +5,7 @@ import { useProjectionSeries } from '../../hooks/useDashboard';
 import { useFormatCurrency } from '../../hooks/useFormatCurrency';
 import ProjectionChart from './ProjectionChart';
 
-// Vista "Impegni certi" della card Andamento del saldo.
+// Contenuto della card Andamento del saldo.
 // Mostra solo impegni programmati: ricorrenti + pianificate + debito CC.
 // Il chrome della card e il titolo sono forniti dal genitore (BalanceOutlookCard).
 

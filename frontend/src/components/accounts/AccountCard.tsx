@@ -1,6 +1,7 @@
 import { Pencil, Trash2, CreditCard, Landmark, Star } from 'lucide-react';
 import { useFormatCurrency } from '../../hooks/useFormatCurrency';
 import { daysUntilBilling } from '../../utils/billing';
+import { roleLabel } from '../../utils/accountRole';
 import type { Account } from '../../types';
 
 interface AccountCardProps {
@@ -57,7 +58,7 @@ export default function AccountCard({ account, onEdit, onDelete, onSetDefault, o
             <span className="account-card-name">{account.name}</span>
             <span className="account-card-badges">
               <span className={isCC ? 'badge badge-info' : 'badge badge-neutral'}>
-                {isCC ? 'Carta di credito' : 'Conto'}
+                {isCC ? 'Carta di credito' : roleLabel(account.role)}
               </span>
               {!isCC && (account.linkedCC?.length ?? 0) > 0 && (
                 <span

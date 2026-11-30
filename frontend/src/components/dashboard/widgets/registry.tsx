@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
 import QuickActionsWidget from './QuickActionsWidget';
 import CCTilesWidget from './CCTilesWidget';
-import CanSpendTile from './CanSpendTile';
+import CanSpendWidget from './CanSpendWidget';
 import NextExpenseTile from './NextExpenseTile';
 import BudgetRiskTile from './BudgetRiskTile';
 import DueSoonWidget from './DueSoonWidget';
@@ -58,15 +58,6 @@ export const WIDGET_REGISTRY: WidgetDef[] = [
     component: QuickActionsWidget,
   },
   {
-    id: 'can-spend',
-    title: 'Puoi spendere',
-    description: 'Quanto puoi spendere in tutto fino al prossimo stipendio.',
-    defaultEnabled: true,
-    slot: 'tile',
-    size: 'half',
-    component: CanSpendTile,
-  },
-  {
     id: 'cc-tiles',
     title: 'Carte di credito',
     description: 'Una tessera per carta: debito e utilizzo a colpo d’occhio.',
@@ -94,9 +85,18 @@ export const WIDGET_REGISTRY: WidgetDef[] = [
     component: BudgetRiskTile,
   },
   {
+    id: 'can-spend',
+    title: 'Puoi spendere',
+    description: 'Quanto puoi spendere fino al prossimo stipendio, e se con le spese abituali ci arrivi.',
+    defaultEnabled: true,
+    slot: 'content',
+    size: 'full',
+    component: CanSpendWidget,
+  },
+  {
     id: 'projection',
     title: 'Andamento del saldo',
-    description: 'Proiezione e stima del saldo nel tempo.',
+    description: 'Proiezione del saldo con gli impegni previsti.',
     defaultEnabled: true,
     slot: 'content',
     size: 'full',

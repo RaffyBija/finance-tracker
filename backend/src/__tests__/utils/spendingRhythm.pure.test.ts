@@ -101,6 +101,17 @@ describe('buildRhythmEvents', () => {
     expect(events.map((e) => e.amount)).toEqual([2, 2]);
   });
 
+  it('vista per conto: la quota delle carte archiviate collegate esce dal conto (globale invariata)', () => {
+    const archivedCc = { ...cc, archived: true };
+    const loose = { ...cc, id: 'loose', linkedAccountId: 'other', archived: true };
+    const params = {
+      rate: 10, shareByAccount: { bank: 0.2, cc: 0.3, loose: 0.1, other: 0.4 }, accounts: [bank, other, archivedCc, loose],
+      rangeStart: start, rangeEnd: new Date(2026, 6, 8, 23, 59), ccEvents: [], ccAccountsForCharge: [], now: start,
+    };
+    expect(buildRhythmEvents({ ...params, scopeId: 'bank' }).map((e) => e.amount)).toEqual([5, 5]);
+    expect(buildRhythmEvents({ ...params, scopeId: null }).map((e) => e.amount)).toEqual([10, 10]);
+  });
+
   it('non duplica il debito già maturato del ciclo aperto', () => {
     const indebted = { ...cc, balance: -200 };
     const events = buildRhythmEvents({

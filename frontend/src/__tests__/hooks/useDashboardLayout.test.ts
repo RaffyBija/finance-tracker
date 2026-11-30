@@ -6,6 +6,7 @@ import {
   buildInitialLayout,
   defaultLayout,
   STORAGE_KEY,
+  CAN_SPEND_MIGRATION_KEY,
   type LayoutItem,
 } from '../../hooks/useDashboardLayout';
 import { WIDGET_REGISTRY } from '../../components/dashboard/widgets/registry';
@@ -53,6 +54,15 @@ describe('useDashboardLayout — helper puri', () => {
     expect(merged.find((i) => i.id === 'cc-tiles')!.enabled).toBe(cc.defaultEnabled);
   });
 
+  it('un layout salvato con "can-spend" tra le tessere lo mostra prima di "projection"', () => {
+    // Prima "can-spend" era una tessera (dopo la barra, prima dei contenuti).
+    const stored: LayoutItem[] = defaultLayout().map((i) => ({ ...i }));
+    const saved = [stored[0], { id: 'can-spend' as const, enabled: true }, ...stored.filter((i) => i.id !== 'can-spend' && i !== stored[0])];
+    const content = mergeLayout(saved).filter((i) => WIDGET_REGISTRY.find((w) => w.id === i.id)!.slot === 'content');
+    expect(content[0]).toEqual({ id: 'can-spend', enabled: true });
+    expect(content[1].id).toBe('projection');
+  });
+
   it('buildInitialLayout torna al default su JSON invalido o vuoto', () => {
     expect(buildInitialLayout(null)).toEqual(defaultLayout());
     expect(buildInitialLayout('non-json')).toEqual(defaultLayout());
@@ -92,10 +102,23 @@ describe('useDashboardLayout — comportamento hook', () => {
   it('move non attraversa i confini di zona (no-op cross-slot)', () => {
     const { result } = renderHook(() => useDashboardLayout());
     const before = result.current.items.map((i) => i.id);
-    // 'can-spend' è la prima tessera: muoverla "su" non deve scambiare con la
+    // 'cc-tiles' è la prima tessera: muoverla "su" non deve scambiare con la
     // barra azioni (slot diverso) → nessun cambiamento.
-    act(() => result.current.move('can-spend', 'up'));
+    act(() => result.current.move('cc-tiles', 'up'));
     expect(result.current.items.map((i) => i.id)).toEqual(before);
+  });
+
+  it('riaccende "can-spend" spento una sola volta, poi rispetta la scelta', () => {
+    const off = defaultLayout().map((i) => (i.id === 'can-spend' ? { ...i, enabled: false } : i));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(off));
+    const first = renderHook(() => useDashboardLayout());
+    expect(first.result.current.items.find((i) => i.id === 'can-spend')!.enabled).toBe(true);
+    expect(localStorage.getItem(CAN_SPEND_MIGRATION_KEY)).not.toBeNull();
+
+    act(() => first.result.current.toggle('can-spend'));
+    first.unmount();
+    const second = renderHook(() => useDashboardLayout());
+    expect(second.result.current.items.find((i) => i.id === 'can-spend')!.enabled).toBe(false);
   });
 
   it('move oltre i bordi è no-op', () => {

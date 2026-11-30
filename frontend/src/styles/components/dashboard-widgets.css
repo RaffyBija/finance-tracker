@@ -139,32 +139,6 @@ button.dashboard-tile:hover {
 .dashboard-tile.is-warn   .dashboard-tile-meta { color: #d97706; }
 .dashboard-tile.is-danger .dashboard-tile-meta { color: #dc2626; }
 
-/* Tessera "Puoi spendere": due bottoni fratelli (tessera + simulatore) dentro un
-   unico riquadro, così resta alta e allineata come le tessere vicine. */
-.can-spend {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid #e7e5e4;
-  border-radius: 0.75rem;
-  background-color: #ffffff;
-}
-.can-spend button.dashboard-tile {
-  flex: 1;
-  border: 0;
-  background-color: transparent;
-  box-shadow: none;
-  padding-bottom: 0.625rem;
-}
-.can-spend button.dashboard-tile:hover { background-color: #fafaf9; }
-.can-spend > .btn { margin: 0 1.125rem 1rem; }
-.can-spend-verdict {
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.can-spend-verdict.is-ok     { color: #047857; }
-.can-spend-verdict.is-warn   { color: #b45309; }
-.can-spend-verdict.is-danger { color: #dc2626; }
-
 /* ── Header leggero dei widget contenuto ── */
 .widget-head {
   display: flex;
@@ -702,13 +676,3 @@ button.dashboard-tile:hover {
 .dark .onboarding-step-icon { color: #a8a29e; background: #44403c; }
 .dark .onboarding-step.is-done .onboarding-step-icon { color: #5eead4; background: #134e4a; }
 
-.dark .can-spend { background-color: #292524; border-color: #44403c; }
-.dark .can-spend button.dashboard-tile { background-color: transparent; }
-.dark .can-spend button.dashboard-tile:hover { background-color: #1c1917; }
-.dark .can-spend > .btn,
-.dark .forecast-overdue > .btn { background-color: #44403c; color: #f5f5f4; }
-.dark .can-spend > .btn:hover,
-.dark .forecast-overdue > .btn:hover { background-color: #57534e; }
-.dark .can-spend-verdict.is-ok     { color: #34d399; }
-.dark .can-spend-verdict.is-warn   { color: #fbbf24; }
-.dark .can-spend-verdict.is-danger { color: #f87171; }
