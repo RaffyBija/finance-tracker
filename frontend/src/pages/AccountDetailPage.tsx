@@ -1,3 +1,4 @@
+import { limitUsage } from '../utils/creditLimit';
 import { useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
@@ -112,7 +113,8 @@ export default function AccountDetailPage() {
   const balance = account.balance;
   const debt = isCC ? Math.abs(balance) : null;
   const balanceCls = isCC || balance < 0 ? 'is-negative' : balance === 0 ? 'is-zero' : 'is-positive';
-  const pct = isCC && account.creditLimit ? (debt! / account.creditLimit) * 100 : 0;
+  const usage = limitUsage(account);
+  const pct = isCC ? usage.pct : 0;
   const barCls = pct >= 80 ? 'is-danger' : pct >= 50 ? 'is-warn' : 'is-ok';
   const billing = isCC && account.billingDay ? daysUntilBilling(account.billingDay) : null;
 
@@ -169,8 +171,8 @@ export default function AccountDetailPage() {
         {isCC && account.creditLimit && (
           <div className="account-card-bar-section account-detail-hero-bar">
             <div className="account-card-bar-meta">
-              <span>Utilizzo: {Math.round(pct)}%</span>
-              <span>Limite: {formatCurrency(account.creditLimit)}</span>
+              <span>{account.creditLimitPeriod === 'WEEKLY' ? 'Settimana lun–dom' : 'Utilizzo'}: {Math.round(pct)}%</span>
+              <span>{formatCurrency(usage.used)} / {formatCurrency(account.creditLimit)}</span>
             </div>
             <div className="account-card-bar-track">
               <div className={`account-card-bar-fill ${barCls}`} style={{ width: `${Math.min(pct, 100)}%` }} />

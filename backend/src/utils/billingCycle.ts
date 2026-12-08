@@ -82,6 +82,14 @@ export function currentCycleWindow(closingDay: number, now: Date = new Date()): 
   return cycleWindowFor(now, closingDay);
 }
 
+// Settimana lun–dom che contiene `now` (orario locale, come cycleWindowFor).
+// Serve per le carte con massimale settimanale (es. ConadCard).
+export function currentWeekWindow(now: Date = new Date()): CycleWindow {
+  const periodStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+  const periodEnd = new Date(periodStart.getFullYear(), periodStart.getMonth(), periodStart.getDate() + 6, 23, 59, 59, 999);
+  return { periodStart, periodEnd };
+}
+
 // Debito di un ciclo = Σexpense − Σincome sulle transazioni della CC nella finestra.
 // Positivo = debito (uscite > entrate). Le entrate sono rimborsi/storni sulla carta.
 export async function computeCycleDebt(

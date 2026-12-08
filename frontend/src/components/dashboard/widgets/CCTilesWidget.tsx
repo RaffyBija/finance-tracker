@@ -1,3 +1,4 @@
+import { limitUsage } from '../../../utils/creditLimit';
 import { useNavigate } from 'react-router-dom';
 import { useAccounts } from '../../../hooks/useAccounts';
 import { useFormatCurrency } from '../../../hooks/useFormatCurrency';
@@ -27,7 +28,7 @@ export default function CCTilesWidget() {
     <>
       {cards.map((card) => {
         const debt = Math.abs(card.balance);
-        const pct = card.creditLimit ? (debt / card.creditLimit) * 100 : 0;
+        const { pct, label } = limitUsage(card);
         const tone = card.creditLimit ? usageTone(pct) : 'is-ok';
         return (
           <button
@@ -44,7 +45,7 @@ export default function CCTilesWidget() {
             <span className="dashboard-tile-figure">{formatCurrency(debt)}</span>
             {card.creditLimit ? (
               <span className="dashboard-tile-meta">
-                Utilizzo {Math.round(pct)}% · limite {formatCurrency(card.creditLimit)}
+                {Math.round(pct)}% {label} · limite {formatCurrency(card.creditLimit)}
               </span>
             ) : (
               <span className="dashboard-tile-meta">Nessun limite</span>

@@ -143,6 +143,7 @@ export interface CreateAccountDTO {
   icon?: string;
   openingBalance?: number;
   creditLimit?: number;
+  creditLimitPeriod?: 'MONTHLY' | 'WEEKLY';
   billingDay?: number;
   linkedAccountId?: string;
 }
