@@ -677,6 +677,8 @@ export type AccountType = 'BANK' | 'CREDIT_CARD';
 
 export type AccountRole = 'INCOME_BILLS' | 'SPENDING' | 'SAVINGS';
 
+export type CreditLimitPeriod = 'MONTHLY' | 'WEEKLY';
+
 export interface Account {
   id: string;
   userId: string;
@@ -688,6 +690,8 @@ export interface Account {
   role: AccountRole;       // uso del conto (conta per i BANK; le carte seguono il collegato)
   openingBalance: number;
   creditLimit?: number | null;
+  creditLimitPeriod?: CreditLimitPeriod;
+  weekSpent?: number | null; // speso lun–dom corrente, solo carte a limite settimanale
   billingDay?: number | null;
   closingDay?: number | null;
   linkedAccountId?: string | null;
@@ -723,6 +727,7 @@ export interface CreateAccountDTO {
   icon?: string;
   openingBalance?: number;
   creditLimit?: number;
+  creditLimitPeriod?: CreditLimitPeriod;
   billingDay?: number;
   closingDay?: number;
   linkedAccountId?: string;
@@ -735,6 +740,7 @@ export interface UpdateAccountDTO {
   icon?: string;
   openingBalance?: number;
   creditLimit?: number | null;
+  creditLimitPeriod?: CreditLimitPeriod;
   billingDay?: number | null;
   closingDay?: number | null;
   linkedAccountId?: string | null;

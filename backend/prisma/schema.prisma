@@ -61,6 +61,8 @@ model Account {
 
   // Solo CREDIT_CARD
   creditLimit     Decimal?    @db.Decimal(10, 2)
+  // Periodo del limite: mensile (plafond classico) o settimanale lun–dom (es. ConadCard)
+  creditLimitPeriod CreditLimitPeriod @default(MONTHLY)
   billingDay      Int?        // giorno di addebito (es. 15)
   closingDay      Int?        // giorno di chiusura ciclo (es. 1) — resetta la CC e crea la pianificata
   linkedAccountId String?
@@ -91,6 +93,11 @@ model Account {
 enum AccountType {
   BANK
   CREDIT_CARD
+}
+
+enum CreditLimitPeriod {
+  MONTHLY
+  WEEKLY
 }
 
 enum AccountRole {

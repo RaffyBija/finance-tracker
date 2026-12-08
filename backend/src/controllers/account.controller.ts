@@ -11,8 +11,21 @@ import {
   cycleLabel,
   nextBillingDate,
   closeConcludedCycles,
+  currentWeekWindow,
 } from '../utils/billingCycle';
+
 import { getAccountsWithBalances } from '../utils/balance';
+
+// Speso nella settimana lun–dom corrente: solo per le carte a massimale settimanale.
+// ponytail: una query per carta, come ccDebt; groupBy unico se le carte diventano tante.
+const weekSpentFor = async (a: { id: string; type: string; creditLimitPeriod: string }) => {
+  if (a.type !== 'CREDIT_CARD' || a.creditLimitPeriod !== 'WEEKLY') return null;
+  const { periodStart, periodEnd } = currentWeekWindow();
+  return computeCycleDebt(a.id, periodStart, periodEnd);
+};
+
+const LIMIT_PERIODS = ['MONTHLY', 'WEEKLY'];
+const isValidLimitPeriod = (p: unknown) => p === undefined || LIMIT_PERIODS.includes(p as string);
 
 const MAX_FREE_ACCOUNTS = 3;
 const MAX_PRO_ACCOUNTS  = 10;
@@ -78,8 +91,9 @@ export const getAccounts = async (req: AuthRequest, res: Response) => {
           ccDebt[a.id] = await computeCycleDebt(a.id, periodStart, periodEnd);
         }),
     );
+    const weekSpent = await Promise.all(accounts.map(weekSpentFor));
 
-    const accountsWithBalance = accounts.map((account) => {
+    const accountsWithBalance = accounts.map((account, i) => {
       let balance: number;
       if (account.type === 'CREDIT_CARD') {
         // openingBalance = debito iniziale residuo; debito del ciclo aperto positivo
@@ -92,6 +106,7 @@ export const getAccounts = async (req: AuthRequest, res: Response) => {
         ...account,
         openingBalance: Number(account.openingBalance),
         creditLimit: account.creditLimit ? Number(account.creditLimit) : null,
+        weekSpent: weekSpent[i],
         balance,
       };
     });
@@ -128,12 +143,14 @@ export const getAccount = async (req: AuthRequest, res: Response) => {
     // Saldi calcolati centralizzati (stessa logica della lista): mappa id → balance.
     const balances = await getAccountsWithBalances(userId);
     const balanceById = new Map(balances.map((b) => [b.id, b.balance]));
+    const ownWeekSpent = await weekSpentFor(account);
 
     res.json({
       ...account,
       openingBalance: Number(account.openingBalance),
       creditLimit: account.creditLimit ? Number(account.creditLimit) : null,
       balance: balanceById.get(account.id) ?? 0,
+      weekSpent: ownWeekSpent,
       linkedCC: account.linkedCC.map((cc) => ({
         ...cc,
         openingBalance: Number(cc.openingBalance),
@@ -154,7 +171,7 @@ const isValidRole = (role: unknown) => role === undefined || ROLES.includes(role
 export const createAccount = async (req: AuthRequest, res: Response) => {
   try {
     const userId = req.userId!;
-    const { name, type, color, icon, openingBalance, creditLimit, billingDay, closingDay, linkedAccountId, role } = req.body;
+    const { name, type, color, icon, openingBalance, creditLimit, creditLimitPeriod, billingDay, closingDay, linkedAccountId, role } = req.body;
 
     if (!name?.trim()) {
       return res.status(400).json({ error: 'Nome conto obbligatorio' });
@@ -164,6 +181,9 @@ export const createAccount = async (req: AuthRequest, res: Response) => {
     }
     if (type === 'BANK' && !isValidRole(role)) {
       return res.status(400).json({ error: 'Uso del conto non valido' });
+    }
+    if (type === 'CREDIT_CARD' && !isValidLimitPeriod(creditLimitPeriod)) {
+      return res.status(400).json({ error: 'Periodo del limite non valido' });
     }
     if (type === 'CREDIT_CARD' && billingDay !== undefined) {
       const day = Number(billingDay);
@@ -209,6 +229,7 @@ export const createAccount = async (req: AuthRequest, res: Response) => {
         closingDay:   type === 'CREDIT_CARD' && closingDay   ? Number(closingDay)   : null,
         linkedAccountId: type === 'CREDIT_CARD' && linkedAccountId ? linkedAccountId : null,
         ...(type === 'BANK' && role !== undefined && { role }),
+        ...(type === 'CREDIT_CARD' && creditLimitPeriod !== undefined && { creditLimitPeriod }),
       },
     });
 
@@ -231,7 +252,7 @@ export const updateAccount = async (req: AuthRequest, res: Response) => {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     // openingBalance NON è modificabile: è la configurazione di partenza. Il saldo si
     // cambia solo con transazioni, così resta tracciabile e non manipolabile a forza.
-    const { name, color, icon, creditLimit, billingDay, closingDay, linkedAccountId, role } = req.body;
+    const { name, color, icon, creditLimit, creditLimitPeriod, billingDay, closingDay, linkedAccountId, role } = req.body;
 
     const existing = await prisma.account.findFirst({ where: { id, userId } });
     if (!existing) {
@@ -241,6 +262,9 @@ export const updateAccount = async (req: AuthRequest, res: Response) => {
     const isBank = existing.type === 'BANK';
     if (isBank && !isValidRole(role)) {
       return res.status(400).json({ error: 'Uso del conto non valido' });
+    }
+    if (!isBank && !isValidLimitPeriod(creditLimitPeriod)) {
+      return res.status(400).json({ error: 'Periodo del limite non valido' });
     }
 
     if (name && name.trim() !== existing.name) {
@@ -281,6 +305,7 @@ export const updateAccount = async (req: AuthRequest, res: Response) => {
         ...(closingDay  !== undefined && { closingDay:  closingDay  ? Number(closingDay)  : null }),
         ...(linkedAccountId !== undefined && { linkedAccountId: linkedAccountId ?? null }),
         ...(isBank && role !== undefined && { role }),
+        ...(!isBank && creditLimitPeriod !== undefined && { creditLimitPeriod }),
       },
     });
 

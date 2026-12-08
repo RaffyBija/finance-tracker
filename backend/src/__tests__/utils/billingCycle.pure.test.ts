@@ -6,6 +6,7 @@ import {
   currentCycleWindow,
   cycleLabel,
   debtContribution,
+  currentWeekWindow,
 } from '../../utils/billingCycle';
 
 // Helper: confronta una data sui suoi componenti locali (la logica dei cicli usa
@@ -116,5 +117,25 @@ describe('debtContribution — segno del contributo al debito', () => {
 describe('cycleLabel — etichetta leggibile del ciclo', () => {
   it('include l’anno del giorno di chiusura', () => {
     expect(cycleLabel(new Date(2026, 2, 15))).toContain('2026');
+  });
+});
+
+describe('currentWeekWindow — settimana lun–dom (massimale settimanale)', () => {
+  it('domenica appartiene alla settimana iniziata il lunedì precedente', () => {
+    const { periodStart, periodEnd } = currentWeekWindow(new Date(2026, 11, 13, 20)); // dom 13/12
+    expect(ymd(periodStart)).toEqual({ y: 2026, m: 11, d: 7 });
+    expect(ymd(periodEnd)).toEqual({ y: 2026, m: 11, d: 13 });
+  });
+  it('lunedì apre una nuova settimana', () => {
+    const { periodStart, periodEnd } = currentWeekWindow(new Date(2026, 11, 14, 0, 30));
+    expect(ymd(periodStart)).toEqual({ y: 2026, m: 11, d: 14 });
+    expect(periodStart.getHours()).toBe(0);
+    expect(ymd(periodEnd)).toEqual({ y: 2026, m: 11, d: 20 });
+    expect(periodEnd.getHours()).toBe(23);
+  });
+  it('scavalla mese e anno', () => {
+    const { periodStart, periodEnd } = currentWeekWindow(new Date(2027, 0, 1)); // ven 1/1/2027
+    expect(ymd(periodStart)).toEqual({ y: 2026, m: 11, d: 28 });
+    expect(ymd(periodEnd)).toEqual({ y: 2027, m: 0, d: 3 });
   });
 });

@@ -1,3 +1,4 @@
+import { limitUsage } from '../../utils/creditLimit';
 import { Pencil, Trash2, CreditCard, Landmark, Star } from 'lucide-react';
 import { useFormatCurrency } from '../../hooks/useFormatCurrency';
 import { daysUntilBilling } from '../../utils/billing';
@@ -33,9 +34,8 @@ export default function AccountCard({ account, onEdit, onDelete, onSetDefault, o
   const balanceCls =
     isCC || balance < 0 ? 'is-negative' : balance === 0 ? 'is-zero' : 'is-positive';
 
-  const pct = isCC && account.creditLimit
-    ? (debt! / account.creditLimit) * 100
-    : 0;
+  const usage = limitUsage(account);
+  const pct = isCC ? usage.pct : 0;
 
   const billing = isCC && account.billingDay ? daysUntilBilling(account.billingDay) : null;
 
@@ -108,8 +108,8 @@ export default function AccountCard({ account, onEdit, onDelete, onSetDefault, o
       {isCC && account.creditLimit && (
         <div className="account-card-bar-section">
           <div className="account-card-bar-meta">
-            <span>Utilizzo: {Math.round(pct)}%</span>
-            <span>Limite: {formatCurrency(account.creditLimit)}</span>
+            <span>{account.creditLimitPeriod === 'WEEKLY' ? 'Settimana' : 'Utilizzo'}: {Math.round(pct)}%</span>
+            <span>{formatCurrency(usage.used)} / {formatCurrency(account.creditLimit)}</span>
           </div>
           <BarFill pct={pct} />
         </div>
