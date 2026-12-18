@@ -90,6 +90,7 @@ export default function BudgetList({ budgets, onOpenModal, onCardClick }: Budget
             <h3 className="budget-card-title">{budget.name}</h3>
             <p className="budget-card-subtitle">
               {isGlobal ? 'Tetto complessivo su tutta la spesa variabile' : budget.category?.name}
+              {budget.account && ` · ${budget.account.name}`}
             </p>
           </div>
           {isActive && (

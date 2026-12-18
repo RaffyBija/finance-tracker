@@ -362,6 +362,9 @@ export interface Budget {
   name: string;
   amount: number;
   categoryId?: string;
+  // Budget di un conto (cointestato + sue carte); assente = personale.
+  accountId?: string | null;
+  account?: { id: string; name: string; color: string | null } | null;
   period: BudgetPeriod;
   rollover: BudgetRollover;
   startDate: string;
@@ -420,6 +423,8 @@ export interface CreateBudgetDTO {
   name: string;
   amount: number;
   categoryId?: string;
+  // '' = budget personale; id = conto cointestato (+ sue carte).
+  accountId?: string;
   period: BudgetPeriod;
   rollover: BudgetRollover;
   // Opzionale: se assente il backend parte dall'inizio della finestra corrente.
@@ -675,7 +680,7 @@ export interface AlertPopUp{
 // Account types
 export type AccountType = 'BANK' | 'CREDIT_CARD';
 
-export type AccountRole = 'INCOME_BILLS' | 'SPENDING' | 'SAVINGS';
+export type AccountRole = 'INCOME_BILLS' | 'SPENDING' | 'SAVINGS' | 'SHARED';
 
 export type CreditLimitPeriod = 'MONTHLY' | 'WEEKLY';
 

@@ -16,6 +16,11 @@ export const ACCOUNT_ROLES: { value: AccountRole; label: string; help: string }[
     label: 'Risparmio',
     help: 'Soldi messi da parte. Non vengono contati in quello che puoi spendere.',
   },
+  {
+    value: 'SHARED',
+    label: 'Cointestato',
+    help: 'Conto in comune (es. con il partner). Saldo, entrate e spese non sono tuoi: conta solo quanto ci versi con i giroconti. Le sue carte lo seguono.',
+  },
 ];
 
 export const roleLabel = (role: AccountRole): string =>

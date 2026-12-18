@@ -28,7 +28,8 @@ export const budgetLeft = (b: Budget) => Math.max(0, b.remaining ?? effectiveAmo
  * una sua sotto-categoria non si somma (la macro ne contiene già la spesa).
  */
 export function planBudgets(budgets: Budget[], period: Budget['period']): Budget[] {
-  const same = budgets.filter((b) => isActiveBudget(b) && !!b.categoryId && b.period === period);
+  // Solo budget personali: quelli di un conto cointestato non pesano sullo spendibile.
+  const same = budgets.filter((b) => isActiveBudget(b) && !!b.categoryId && !b.accountId && b.period === period);
   const ids = new Set(same.map((b) => b.categoryId));
   return same.filter((b) => !(b.category?.parentId && ids.has(b.category.parentId)));
 }
@@ -74,7 +75,7 @@ export function scaleCaps(
  * "Attivo da" vuoto non conta: in modifica significa "lascia la data com'è".
  */
 export function budgetFormChanged(
-  form: { name: string; amount: number; categoryId?: string; period: string; rollover?: string; startDate?: string; endDate?: string },
+  form: { name: string; amount: number; categoryId?: string; accountId?: string | null; period: string; rollover?: string; startDate?: string; endDate?: string },
   item: Budget,
 ): boolean {
   const day = (d?: string) => (d ? d.split('T')[0] : '');
@@ -82,6 +83,7 @@ export function budgetFormChanged(
     form.name.trim() !== item.name.trim() ||
     Number(form.amount) !== Number(item.amount) ||
     (form.categoryId || '') !== (item.categoryId || '') ||
+    (form.accountId || '') !== (item.accountId || '') ||
     form.period !== item.period ||
     (form.rollover ?? 'NONE') !== (item.rollover ?? 'NONE') ||
     (!!form.startDate && day(form.startDate) !== day(item.startDate)) ||
@@ -102,7 +104,8 @@ export function exceededBudgets(
   // Mezzogiorno locale: regge finestre serializzate sia in UTC sia nel fuso dell'utente.
   const day = new Date(`${date}T12:00:00`).getTime();
   return budgets.flatMap((b) => {
-    if (!isActiveBudget(b) || !b.categoryId) return [];
+    // Budget di un conto cointestato: una spesa personale non lo tocca.
+    if (!isActiveBudget(b) || !b.categoryId || b.accountId) return [];
     if (b.categoryId !== category.id && b.categoryId !== category.parentId) return [];
     if (!b.periodStart || !b.periodEnd || b.spent === undefined) return [];
     if (day < new Date(b.periodStart).getTime() || day > new Date(b.periodEnd).getTime()) return [];

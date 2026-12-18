@@ -2,7 +2,7 @@ import { Response } from 'express';
 import prisma from '../utils/prisma';
 import { AuthRequest } from '../types';
 import { analyticsCache } from '../utils/analyticsCache';
-import { getAccountsWithBalances, getLiquidBalance, type AccountBalance } from '../utils/balance';
+import { getAccountsWithBalances, getLiquidBalance, sharedTransferLegs, type AccountBalance } from '../utils/balance';
 import { loadPayPeriod, serializePayPeriod, addDays, startOfDay, daysBetween, calendarPeriods, payPeriodsForAnalysis } from '../utils/payPeriod';
 import { loadSpendingRhythm, loadClassifiedExpenses, isoDay, RHYTHM_PERIODS, type SpendingRhythm } from '../utils/spendingRhythm';
 import { buildProjectedPoints, buildRhythmEvents, collectProjectionEvents, dayKey, type FutureEvent } from '../utils/projection';
@@ -44,7 +44,8 @@ async function loadForecastContext(userId: string, now: Date) {
   const payPeriod = await loadPayPeriod(userId, now, RHYTHM_PERIODS);
   const accounts = await getAccountsWithBalances(userId);
   const currentBalance = await getLiquidBalance(userId, accounts);
-  const typical = await loadSpendingRhythm(userId, payPeriod, accounts.length > 0 ? accounts.map((a) => a.id) : null, now);
+  // Solo denaro personale: i cointestati (e le loro carte) non entrano nella stima.
+  const typical = await loadSpendingRhythm(userId, payPeriod, accounts.length > 0 ? accounts.filter((a) => !a.shared).map((a) => a.id) : null, now);
 
   // Orizzonte: oggi → vigilia dell'accredito (fine giornata); se è già passata, solo oggi.
   const eve = addDays(payPeriod.nextPayday, -1);
@@ -69,7 +70,7 @@ async function loadForecastContext(userId: string, now: Date) {
   const nameOf = (id: string) => meta.get(id)?.name ?? 'Conto';
   const roleOf = (id: string): Role => (meta.get(id)?.role as Role | undefined) ?? 'INCOME_BILLS';
 
-  const bankAccounts = accounts.filter((a) => a.type === 'BANK' && !a.archived);
+  const bankAccounts = accounts.filter((a) => a.type === 'BANK' && !a.archived && !a.shared);
   const bankIds = new Set(bankAccounts.map((a) => a.id));
   // Conti "assegnati": BANK attivi + carte collegate a uno di essi. Tutto il resto è "senza conto".
   const assignedIds = new Set([
@@ -601,10 +602,11 @@ export const getSpendingAnalysis = async (req: AuthRequest, res: Response) => {
     const effectiveMode = mode === 'pay' && payPeriod.configured ? 'pay' : 'month';
 
     const accounts = await getAccountsWithBalances(userId);
-    const accountIds = accounts.length > 0 ? accounts.map((a) => a.id) : null;
+    // Solo denaro personale: cointestati fuori, al loro posto la quota versata.
+    const accountIds = accounts.length > 0 ? accounts.filter((a) => !a.shared).map((a) => a.id) : null;
     const from = periods[0].start;
 
-    const [lines, incomeTx, categories, accountMeta] = await Promise.all([
+    const [lines, incomeTx, categories, accountMeta, sharedLegs] = await Promise.all([
       loadClassifiedExpenses(userId, from, now, accountIds),
       prisma.transaction.findMany({
         where: {
@@ -623,11 +625,19 @@ export const getSpendingAnalysis = async (req: AuthRequest, res: Response) => {
         where: { userId },
         select: { id: true, name: true, color: true, type: true, archivedAt: true },
       }),
+      sharedTransferLegs(userId, { gte: from, lte: now }),
     ]);
 
     const income = periods.map((p) => round2(
-      incomeTx.filter((t) => t.date >= p.start && t.date < p.end).reduce((s, t) => s + Number(t.amount), 0),
+      incomeTx.filter((t) => t.date >= p.start && t.date < p.end).reduce((s, t) => s + Number(t.amount), 0)
+      + sharedLegs.filter((t) => t.type === 'INCOME' && t.date >= p.start && t.date < p.end).reduce((s, t) => s + Number(t.amount), 0),
     ));
+    // Quota versata sui cointestati: uscita personale, voce a sé (categoria sintetica).
+    const SHARED_CAT = { id: 'shared-contribution', name: 'Conti cointestati', color: '#78716c', icon: null, parentId: null, nature: null, sortOrder: 9999 };
+    const contribLines = sharedLegs.filter((t) => t.type === 'EXPENSE').map((t) => ({
+      date: t.date, amount: Number(t.amount), categoryId: SHARED_CAT.id, kind: 'fixed' as const,
+      accountId: t.accountId, description: t.description, txId: t.id,
+    }));
 
     // Periodo in corso: impegni attesi da domani alla fine del periodo, alla data
     // d'acquisto (spese su carta incluse come acquisti, non come addebito).
@@ -660,7 +670,7 @@ export const getSpendingAnalysis = async (req: AuthRequest, res: Response) => {
       })),
       income,
       knownRemaining: round2(knownRemaining),
-      lines: lines.map((l) => ({
+      lines: [...lines, ...contribLines].map((l) => ({
         date: isoDay(l.date),
         amount: round2(l.amount),
         categoryId: l.categoryId,
@@ -669,7 +679,10 @@ export const getSpendingAnalysis = async (req: AuthRequest, res: Response) => {
         description: l.description,
         txId: l.txId,
       })),
-      categories: categories.filter((c) => c.type === 'EXPENSE').map(({ type: _t, ...c }) => c),
+      categories: [
+        ...categories.filter((c) => c.type === 'EXPENSE').map(({ type: _t, ...c }) => c),
+        ...(contribLines.length > 0 ? [SHARED_CAT] : []),
+      ],
       accounts: accountMeta.map((a) => ({ id: a.id, name: a.name, color: a.color, type: a.type, archived: a.archivedAt !== null })),
     };
 
@@ -696,23 +709,33 @@ export const getNetWorthNow = async (req: AuthRequest, res: Response) => {
     const accounts = await getAccountsWithBalances(userId);
     const liquidity = await getLiquidBalance(userId, accounts);
 
+    const sharedCards = accounts.filter((a) => a.shared && a.type === 'CREDIT_CARD').map((a) => a.id);
+    // Rate e sospesi di un cointestato (o di una sua carta) non sono debiti/crediti personali.
+    const sharedAll = accounts.filter((a) => a.shared).map((a) => a.id);
+    const notOnShared = sharedAll.length === 0 ? {} : {
+      AND: [
+        { OR: [{ accountId: null }, { accountId: { notIn: sharedAll } }] },
+        { OR: [{ ccAccountId: null }, { ccAccountId: { notIn: sharedAll } }] },
+      ],
+    };
     const [pendingCharges, planRates, suspended] = await Promise.all([
       prisma.plannedTransaction.findMany({
-        where: { userId, isPaid: false, ccAccountId: { not: null } },
+        // Addebiti di carte cointestate: li paga il conto cointestato, non l'utente.
+        where: { userId, isPaid: false, ccAccountId: sharedCards.length > 0 ? { not: null, notIn: sharedCards } : { not: null } },
         select: { amount: true },
       }),
       prisma.plannedTransaction.findMany({
-        where: { userId, isPaid: false, plan: { status: 'ACTIVE' } },
+        where: { userId, isPaid: false, plan: { status: 'ACTIVE' }, ...notOnShared },
         select: { amount: true, plannedDate: true, plan: { select: { id: true, title: true, direction: true, status: true } } },
       }),
       prisma.plannedTransaction.findMany({
-        where: { userId, isPaid: false, plannedDate: null, planId: null },
+        where: { userId, isPaid: false, plannedDate: null, planId: null, ...notOnShared },
         select: { amount: true, type: true },
       }),
     ]);
 
     const ccOpen = accounts
-      .filter((a) => a.type === 'CREDIT_CARD' && !a.archived && a.balance < 0)
+      .filter((a) => a.type === 'CREDIT_CARD' && !a.archived && !a.shared && a.balance < 0)
       .reduce((s, a) => s - a.balance, 0);
     const ccDebt = ccOpen + pendingCharges.reduce((s, p) => s + Number(p.amount), 0);
 

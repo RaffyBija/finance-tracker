@@ -1,7 +1,9 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useAccounts } from './useAccounts';
 
-const STORAGE_KEY = 'budgetAccountIds';
+// Si salvano i conti ESCLUSI: un conto creato dopo entra da solo nel piano.
+// (La vecchia chiave 'budgetAccountIds' salvava gli inclusi e lasciava fuori i conti nuovi.)
+const STORAGE_KEY = 'budgetExcludedAccountIds';
 
 function readStored(): string[] | null {
   try {
@@ -24,22 +26,23 @@ function writeStored(ids: string[]) {
 /**
  * Selezione dei conti BANK inclusi nel piano del periodo, condivisa tra il box della
  * pagina Budget e il modal delle proposte (stessa istanza passata come prop).
- * Persistita in localStorage; default = tutti i conti BANK.
+ * Persistiti in localStorage gli esclusi; default = tutti i conti BANK.
  */
 export function useBudgetAccounts() {
   const { data: accounts = [] } = useAccounts();
-  const bankAccounts = useMemo(() => accounts.filter((a) => a.type === 'BANK'), [accounts]);
-  const [stored, setStored] = useState<string[] | null>(readStored);
+  // I cointestati non sono denaro personale: il piano non li considera mai.
+  const bankAccounts = useMemo(() => accounts.filter((a) => a.type === 'BANK' && a.role !== 'SHARED'), [accounts]);
+  const [excluded, setExcluded] = useState<string[]>(() => readStored() ?? []);
 
-  // Scarta id non più esistenti (conti archiviati/eliminati); vuoto => tutti i conti
-  // (i budget contano la spesa di tutti i conti: il piano deve guardare lo stesso perimetro).
+  // Esclusi ignoti (conti archiviati/eliminati) non contano; se restasse fuori tutto
+  // => tutti i conti (i budget contano la spesa di tutti i conti: stesso perimetro).
   const selectedIds = useMemo(() => {
-    const valid = (stored ?? []).filter((id) => bankAccounts.some((a) => a.id === id));
+    const valid = bankAccounts.filter((a) => !excluded.includes(a.id)).map((a) => a.id);
     return valid.length > 0 ? valid : bankAccounts.map((a) => a.id);
-  }, [stored, bankAccounts]);
+  }, [excluded, bankAccounts]);
 
   const update = useCallback((ids: string[]) => {
-    setStored(ids);
+    setExcluded(ids);
     writeStored(ids);
   }, []);
 
@@ -48,15 +51,15 @@ export function useBudgetAccounts() {
       if (selectedIds.includes(id)) {
         // Almeno un conto incluso: niente ambiguità [] / "nessun filtro" a valle.
         if (selectedIds.length <= 1) return;
-        update(selectedIds.filter((x) => x !== id));
+        update([...excluded, id]);
       } else {
-        update([...selectedIds, id]);
+        update(excluded.filter((x) => x !== id));
       }
     },
-    [selectedIds, update],
+    [selectedIds, excluded, update],
   );
 
-  const selectAll = useCallback(() => update(bankAccounts.map((a) => a.id)), [bankAccounts, update]);
+  const selectAll = useCallback(() => update([]), [update]);
 
   const allSelected = bankAccounts.length > 0 && selectedIds.length === bankAccounts.length;
   // Tutti i BANK selezionati => nessun filtro (cache stabile); sottoinsieme => lista al backend.

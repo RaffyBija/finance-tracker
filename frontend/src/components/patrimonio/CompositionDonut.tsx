@@ -28,7 +28,7 @@ export default function CompositionDonut() {
   const { formatCurrency } = useFormatCurrency();
 
   const { slices, total } = useMemo(() => {
-    const bank = accounts.filter((a) => a.type !== 'CREDIT_CARD');
+    const bank = accounts.filter((a) => a.type !== 'CREDIT_CARD' && a.role !== 'SHARED');
     const positives = bank.filter((a) => a.balance > 0);
     const sum = positives.reduce((s, a) => s + a.balance, 0);
     return { slices: positives, total: sum };

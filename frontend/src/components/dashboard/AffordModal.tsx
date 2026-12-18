@@ -187,7 +187,7 @@ export default function AffordModal({ onClose }: { onClose: () => void }) {
   const fallbackAccount = accounts.find((a) => a.isDefault && spendableIds.has(a.id))
     ?? accounts.find((a) => a.type === 'BANK' && a.role === 'SPENDING')
     ?? accounts.find((a) => a.isDefault)
-    ?? accounts.find((a) => a.type === 'BANK')
+    ?? accounts.find((a) => a.type === 'BANK' && a.role !== 'SHARED')
     ?? accounts[0];
   const accountId = form.accountId || fallbackAccount?.id || '';
   const lastDay = forecast?.stages[forecast.stages.length - 1]?.until;

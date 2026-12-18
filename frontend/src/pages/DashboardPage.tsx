@@ -30,7 +30,8 @@ export default function DashboardPage() {
   const { data: totalSummary, isLoading: totalSummaryLoading } = useSummary();
   const { data: accounts = [], isLoading: accountsLoading }     = useAccounts();
 
-  const liquidAccounts = accounts.filter((a) => a.type !== 'CREDIT_CARD');
+  // Cointestati esclusi: non sono denaro personale (stessa regola del backend).
+  const liquidAccounts = accounts.filter((a) => a.type !== 'CREDIT_CARD' && a.role !== 'SHARED');
   const multiAccount = liquidAccounts.length > 1;
   const netWorth = liquidAccounts.reduce((s, a) => s + a.balance, 0);
 

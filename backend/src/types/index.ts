@@ -81,6 +81,7 @@ export interface CreateBudgetDTO {
   name: string;
   amount: number;
   categoryId?: string;
+  accountId?: string | null; // budget di un conto BANK (+ carte collegate)
   period: 'WEEKLY' | 'MONTHLY' | 'YEARLY' | 'PAY_PERIOD';
   rollover?: 'NONE' | 'SURPLUS' | 'FULL';
   startDate?: Date; // assente → inizio della finestra corrente del periodo

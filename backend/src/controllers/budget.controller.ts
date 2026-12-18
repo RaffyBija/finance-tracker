@@ -21,6 +21,7 @@ import {
   loadBudgetSpendContext,
   startOfLocalDay,
   sumBudgetSpent,
+  budgetLines,
 } from '../utils/budgetSpent';
 import { loadPayBoundaries, addDays, daysBetween } from '../utils/payPeriod';
 import { analyticsCache } from '../utils/analyticsCache';
@@ -72,7 +73,7 @@ const withSpent = <T extends Budget>(
   pay: PayBoundaries,
 ) => {
   const cats = budgetCategorySet(budget.categoryId, ctx.categories);
-  const { spent, fixedSpent } = sumBudgetSpent(ctx.lines, budget, window, cats);
+  const { spent, fixedSpent } = sumBudgetSpent(budgetLines(ctx, budget), budget, window, cats);
   const carry = carryIn(ctx, budget, window, pay);
   const effectiveAmount = Number(budget.amount) + carry;
   return {
@@ -130,6 +131,7 @@ export const getBudgets = async (req: AuthRequest, res: Response) => {
       where,
       include: {
         category: true,
+        account: { select: { id: true, name: true, color: true } },
       },
       orderBy: {
         createdAt: 'desc',
@@ -151,7 +153,7 @@ export const getBudget = async (req: AuthRequest, res: Response) => {
 
     const budget = await prisma.budget.findFirst({
       where: { id, userId },
-      include: { category: true },
+      include: { category: true, account: { select: { id: true, name: true, color: true } } },
     });
 
     if (!budget) {
@@ -201,7 +203,7 @@ export const getBudgetHistory = async (req: AuthRequest, res: Response) => {
     );
     const cats = budgetCategorySet(budget.categoryId, ctx.categories);
     const history = validWindows.map((w) => {
-      const { spent } = sumBudgetSpent(ctx.lines, budget, w, cats);
+      const { spent } = sumBudgetSpent(budgetLines(ctx, budget), budget, w, cats);
       const budgeted = amount + carryIn(ctx, budget, w, pay);
       return {
         periodStart: w.periodStart,
@@ -263,10 +265,20 @@ const invalidBudgetCategory = (
 const dateOnly = (d: Date): Date => new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
 
 // Crea un budget
+// accountId del form: undefined → non toccare; ''/null → budget personale; id → deve
+// essere un conto BANK dell'utente. Ritorna { error } se non valido.
+async function normalizeBudgetAccount(userId: string, accountId: unknown): Promise<{ value?: string | null; error?: string }> {
+  if (accountId === undefined) return {};
+  if (accountId === null || (typeof accountId === 'string' && accountId.trim() === '')) return { value: null };
+  if (typeof accountId !== 'string') return { error: 'Conto non valido' };
+  const account = await prisma.account.findFirst({ where: { id: accountId, userId, type: 'BANK' }, select: { id: true } });
+  return account ? { value: account.id } : { error: 'Conto non valido' };
+}
+
 export const createBudget = async (req: AuthRequest, res: Response) => {
   try {
     const userId = req.userId!;
-    const { name, amount, categoryId, period, startDate, endDate, rollover }: CreateBudgetDTO =
+    const { name, amount, categoryId, accountId, period, startDate, endDate, rollover }: CreateBudgetDTO =
       req.body;
 
     if (!name || !amount || amount <= 0 || !period) {
@@ -291,6 +303,9 @@ export const createBudget = async (req: AuthRequest, res: Response) => {
       if (invalid) return res.status(invalid.status).json({ error: invalid.error });
     }
 
+    const acct = await normalizeBudgetAccount(userId, accountId);
+    if (acct.error) return res.status(400).json({ error: acct.error });
+
     // Senza "attivo da": dall'inizio della finestra corrente del periodo, così il
     // budget conta già la spesa fatta in questo periodo.
     const start = startDate
@@ -302,13 +317,14 @@ export const createBudget = async (req: AuthRequest, res: Response) => {
         name,
         amount,
         categoryId: normalizedCategoryId,
+        accountId: acct.value ?? null,
         period,
         rollover: rollover ?? 'NONE',
         startDate: start,
         endDate: endDate ? new Date(endDate) : null,
         userId,
       },
-      include: { category: true },
+      include: { category: true, account: { select: { id: true, name: true, color: true } } },
     });
 
     analyticsCache.delPattern(`budget-suggestions:${userId}`);
@@ -324,7 +340,7 @@ export const updateBudget = async (req: AuthRequest, res: Response) => {
   try {
     const userId = req.userId!;
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const { name, amount, categoryId, period, startDate, endDate, rollover } = req.body;
+    const { name, amount, categoryId, accountId, period, startDate, endDate, rollover } = req.body;
 
     const existingBudget = await prisma.budget.findFirst({
       where: { id, userId },
@@ -360,10 +376,14 @@ export const updateBudget = async (req: AuthRequest, res: Response) => {
       if (invalid) return res.status(invalid.status).json({ error: invalid.error });
     }
 
+    const acct = await normalizeBudgetAccount(userId, accountId);
+    if (acct.error) return res.status(400).json({ error: acct.error });
+
     const budget = await prisma.budget.update({
       where: { id },
       data: {
         ...(name && { name }),
+        ...(acct.value !== undefined && { accountId: acct.value }),
         ...(amount !== undefined && { amount }),
         ...(normalizedCategoryId !== undefined && { categoryId: normalizedCategoryId }),
         ...(period && { period }),
@@ -371,7 +391,7 @@ export const updateBudget = async (req: AuthRequest, res: Response) => {
         ...(startDate && { startDate: new Date(startDate) }),
         ...(endDate !== undefined && { endDate: endDate ? new Date(endDate) : null }),
       },
-      include: { category: true },
+      include: { category: true, account: { select: { id: true, name: true, color: true } } },
     });
 
     analyticsCache.delPattern(`budget-suggestions:${userId}`);
@@ -530,6 +550,7 @@ export const applyBudgetSuggestions = async (req: AuthRequest, res: Response) =>
     const budgets = await prisma.budget.findMany({
       where: {
         userId,
+        accountId: null, // l'applicazione delle proposte non tocca i budget di un conto
         OR: [{ endDate: null }, { endDate: { gte: startOfLocalDay(now) } }],
         category: { OR: [{ id: { in: categoryIds } }, { parentId: { in: categoryIds } }] },
       },

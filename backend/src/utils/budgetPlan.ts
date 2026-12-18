@@ -168,11 +168,11 @@ export async function computeBudgetPlan(
   const accounts = await getAccountsWithBalances(userId);
   const filtering = Array.isArray(opts.accountIds) && opts.accountIds.length > 0;
   const bankIds = new Set(
-    accounts.filter((a) => a.type === 'BANK' && (!filtering || opts.accountIds!.includes(a.id))).map((a) => a.id),
+    accounts.filter((a) => a.type === 'BANK' && !a.shared && (!filtering || opts.accountIds!.includes(a.id))).map((a) => a.id),
   );
   const cardIds = new Set(
     accounts
-      .filter((a) => a.type === 'CREDIT_CARD' && (!filtering || (a.linkedAccountId && bankIds.has(a.linkedAccountId))))
+      .filter((a) => a.type === 'CREDIT_CARD' && !a.shared && (!filtering || (a.linkedAccountId && bankIds.has(a.linkedAccountId))))
       .map((a) => a.id),
   );
   const scopeIds = accounts.length === 0 ? null : [...bankIds, ...cardIds];
@@ -318,7 +318,8 @@ async function suggestCaps(
     prisma.transaction.findFirst({ where: { userId }, orderBy: { date: 'asc' }, select: { date: true } }),
     prisma.budget.findMany({
       where: {
-        userId, categoryId: { not: null }, startDate: { lte: now },
+        // Solo budget personali: quelli di un conto (cointestato) non sono nel piano.
+        userId, accountId: null, categoryId: { not: null }, startDate: { lte: now },
         OR: [{ endDate: null }, { endDate: { gte: now } }],
       },
       select: { id: true, name: true, categoryId: true, amount: true, period: true },

@@ -81,6 +81,7 @@ model Account {
   billingCycles         BillingCycle[]
   installmentPlans      InstallmentPlan[]     @relation("PlanAccount")
   ccInstallmentPlans    InstallmentPlan[]     @relation("PlanCCAccount")
+  budgets               Budget[]
 
   createdAt       DateTime    @default(now())
   updatedAt       DateTime    @updatedAt
@@ -104,6 +105,7 @@ enum AccountRole {
   INCOME_BILLS
   SPENDING
   SAVINGS
+  SHARED       // cointestato: non è denaro personale, contano solo i giroconti
 }
 
 model Category {
@@ -213,6 +215,9 @@ model Budget {
   name       String
   amount     Decimal  @db.Decimal(10, 2)
   categoryId String?
+  // Budget di un conto (es. cointestato + sue carte): conta solo le spese di quel
+  // conto. Senza conto = budget personale (tutti i conti tranne i cointestati).
+  accountId  String?
   period     BudgetPeriod @default(MONTHLY)
   rollover   BudgetRollover @default(NONE)
   startDate  DateTime
@@ -223,6 +228,7 @@ model Budget {
 
   user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  account  Account?  @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@map("budgets")

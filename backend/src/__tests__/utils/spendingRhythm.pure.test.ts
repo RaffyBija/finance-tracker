@@ -131,6 +131,54 @@ describe('estimateRhythm', () => {
   });
 });
 
+describe('quota per conto dalle spese recenti', () => {
+  it('la spesa passata su una carta nuova pesa sulla carta, non sullo storico', () => {
+    // Storico tutto su PostePay, le ultime spese su ConadCard.
+    const lines = [
+      line(d(2026, 6, 10), 300, 'poste'),
+      line(d(2026, 7, 10), 300, 'poste'),
+      line(d(2026, 8, 10), 300, 'poste'),
+      line(d(2026, 8, 31), 20, 'conad'),
+      line(d(2026, 9, 2), 20, 'conad'),
+    ];
+    const r = estimateRhythm(lines, PERIODS, [new Date(2026, 0, 1), ...lines.map((l) => l.date)], new Date(2026, 7, 30), NOW);
+    // Ultime 5 righe: 2 Conad (40) + 3 PostePay (900) → la carta conta 40/940.
+    expect(r.shareByAccount.conad).toBeCloseTo(40 / 940);
+    expect(r.shareByAccount.poste).toBeCloseTo(900 / 940);
+  });
+
+  it('ogni gruppo usa i propri conti, pesato col suo solito', () => {
+    const lines = [
+      ...[6, 7, 8].map((m) => line(d(2026, m, 10), 300, 'poste', 'bar')),
+      ...[6, 7, 8].map((m) => line(d(2026, m, 12), 100, 'poste', 'food')),
+      line(d(2026, 9, 1), 10, 'conad', 'food'),
+    ];
+    const r = estimateRhythm(lines, PERIODS, [new Date(2026, 0, 1), ...lines.map((l) => l.date)], new Date(2026, 7, 30), NOW);
+    const sum = Object.values(r.shareByAccount).reduce((s, v) => s + v, 0);
+    expect(sum).toBeCloseTo(1);
+    expect(r.shareByAccount.conad).toBeGreaterThan(0);
+    expect(r.shareByAccount.poste).toBeGreaterThan(0.75); // bar resta tutto su PostePay
+  });
+});
+
+describe('spese passate su un conto cointestato', () => {
+  it('la parte pagata dal cointestato esce dalla stima e dalle quote', () => {
+    const lines: RhythmLine[] = [
+      line(d(2026, 6, 10), 300, 'poste'),
+      line(d(2026, 7, 10), 300, 'poste'),
+      line(d(2026, 8, 10), 300, 'poste'),
+      // Ultime spese sulla carta del cointestato: non sono dell'utente.
+      ...[1, 2, 3, 4].map((day) => ({ ...line(d(2026, 9, day), 20, 'conad'), shared: true })),
+    ];
+    const r = estimateRhythm(lines, PERIODS, [new Date(2026, 0, 1), ...lines.map((l) => l.date)], new Date(2026, 7, 30), NOW);
+    // Ultime 5 righe: 4×20 cointestate + 300 personali → quota personale 300/380.
+    expect(r.dailyRate).toBeCloseTo(10 * (300 / 380), 1);
+    expect(r.shareByAccount).toEqual({ poste: 1 });
+    expect(r.usual!.groups[0].spent).toBe(0); // le spese cointestate non sono «già spese» dall'utente
+    expect(r.current.spent).toBe(0);
+  });
+});
+
 describe('buildRhythmEvents', () => {
   const bank: AccountBalance = { id: 'bank', type: 'BANK', openingBalance: 0, billingDay: null, closingDay: null, linkedAccountId: null, balance: 1000 };
   const other: AccountBalance = { ...bank, id: 'other' };

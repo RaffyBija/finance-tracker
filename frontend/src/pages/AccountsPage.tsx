@@ -45,7 +45,9 @@ export default function AccountsPage() {
   // In home mostriamo solo le CC NON associate a un conto: quelle collegate vivono
   // nel dettaglio del conto d'appoggio (vedi pagina dettaglio conto).
   const ccAccounts   = accounts.filter((a) => a.type === 'CREDIT_CARD' && !a.linkedAccountId);
-  const liquidity    = bankAccounts.reduce((sum, a) => sum + a.balance, 0);
+  // Liquidità personale: i cointestati hanno la loro card ma non entrano nel totale.
+  const personalBank = bankAccounts.filter((a) => a.role !== 'SHARED');
+  const liquidity    = personalBank.reduce((sum, a) => sum + a.balance, 0);
   const ccExposure   = ccAccounts.reduce((sum, a) => sum + a.balance, 0);
 
   const handleEdit = (account: Account) => {
@@ -146,12 +148,12 @@ export default function AccountsPage() {
             </div>
 
             {/* Riepilogo conti — solo con 2+ conti: con uno solo la card è già il riepilogo */}
-            {bankAccounts.length > 1 && (
+            {personalBank.length > 1 && (
               <div className="account-net-worth account-net-worth-first">
                 <div className="account-net-worth-main">
                   <div className="account-net-worth-label">Liquidità</div>
                   <div className="account-net-worth-rows">
-                    {bankAccounts.map((a) => (
+                    {personalBank.map((a) => (
                       <div key={a.id} className="account-net-worth-row">
                         <span className="account-net-worth-row-name">
                           <span

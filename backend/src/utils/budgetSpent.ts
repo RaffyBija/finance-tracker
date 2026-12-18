@@ -1,5 +1,6 @@
 import { BudgetPeriod, BudgetRollover, Prisma } from '@prisma/client';
 import prisma from './prisma';
+import { sharedIdsOf } from './balance';
 import { loadClassifiedExpenses, type ExpenseKind } from './spendingRhythm';
 import { recentBudgetWindows, type BudgetWindow } from './budgetPeriod';
 
@@ -15,12 +16,15 @@ import { recentBudgetWindows, type BudgetWindow } from './budgetPeriod';
 export interface BudgetLine {
   date: Date;
   amount: number;
+  accountId?: string | null;
   categoryId: string | null;
   kind: ExpenseKind;
 }
 
 export interface BudgetLike {
   categoryId: string | null;
+  // Budget di un conto (+ carte collegate); null = personale (cointestati esclusi).
+  accountId?: string | null;
   startDate: Date;
   endDate: Date | null;
 }
@@ -124,11 +128,27 @@ export async function loadBudgetSpendContext(userId: string, windows: BudgetWind
   if (windows.length === 0) return { lines: [] as BudgetLine[], categories: [] as Array<{ id: string; parentId: string | null }> };
   const from = new Date(Math.min(...windows.map((w) => w.periodStart.getTime())));
   const to = new Date(Math.max(...windows.map((w) => w.periodEnd.getTime())));
-  const [lines, categories] = await Promise.all([
-    loadClassifiedExpenses(userId, from, to, null),
+  const [lines, categories, accounts] = await Promise.all([
+    loadClassifiedExpenses(userId, from, to, 'all'),
     prisma.category.findMany({ where: { userId }, select: { id: true, parentId: true } }),
+    prisma.account.findMany({ where: { userId }, select: { id: true, type: true, role: true, linkedAccountId: true } }),
   ]);
-  return { lines: lines as BudgetLine[], categories };
+  return { lines: lines as BudgetLine[], categories, accounts };
+}
+
+// Righe che un budget guarda (PURA): con conto, solo quel conto e le sue carte;
+// senza, tutte tranne i cointestati (e le loro carte).
+export function budgetLines(
+  ctx: { lines: BudgetLine[]; accounts?: Array<{ id: string; type: string; role?: string | null; linkedAccountId: string | null }> },
+  budget: Pick<BudgetLike, 'accountId'>,
+): BudgetLine[] {
+  const accounts = ctx.accounts ?? [];
+  if (budget.accountId) {
+    const own = new Set([budget.accountId, ...accounts.filter((a) => a.linkedAccountId === budget.accountId).map((a) => a.id)]);
+    return ctx.lines.filter((l) => !!l.accountId && own.has(l.accountId));
+  }
+  const shared = sharedIdsOf(accounts);
+  return shared.size === 0 ? ctx.lines : ctx.lines.filter((l) => !l.accountId || !shared.has(l.accountId));
 }
 
 export type BudgetSpendContext = Awaited<ReturnType<typeof loadBudgetSpendContext>>;
@@ -141,6 +161,7 @@ export function carryIn(
   pay: Date[] | null,
 ): number {
   const cats = budgetCategorySet(budget.categoryId, ctx.categories);
-  const spent = carryWindows(budget, current, pay).map((w) => sumBudgetSpent(ctx.lines, budget, w, cats).spent);
+  const lines = budgetLines(ctx, budget);
+  const spent = carryWindows(budget, current, pay).map((w) => sumBudgetSpent(lines, budget, w, cats).spent);
   return foldCarry(Number(budget.amount), budget.rollover, spent);
 }

@@ -179,6 +179,11 @@ export async function collectProjectionEvents(params: {
   const scopedAccountIds = scopeId
     ? [scopeId, ...accounts.filter((a) => a.type === 'CREDIT_CARD' && a.linkedAccountId === scopeId).map((a) => a.id)]
     : null;
+  // Vista globale = denaro personale: fuori i cointestati e le loro carte (anche
+  // come carta di un addebito). Nella vista del singolo conto cointestato restano.
+  const sharedIds = scopeId ? new Set<string>() : new Set(accounts.filter((a) => a.shared).map((a) => a.id));
+  const isShared = (r: { accountId?: string | null; ccAccountId?: string | null }) =>
+    (!!r.accountId && sharedIds.has(r.accountId)) || (!!r.ccAccountId && sharedIds.has(r.ccAccountId));
 
   // ── FUTURO: raccoglie gli eventi (ricorrenti + pianificate + CC + sospesi) ──
   const events: FutureEvent[] = [];
@@ -206,6 +211,7 @@ export async function collectProjectionEvents(params: {
   const ccEvents: CcEvent[] = [];
 
   for (const rec of recurringTransactions) {
+    if (isShared(rec)) continue;
     const occurrences = listOccurrenceDates(
       {
         frequency:  rec.frequency as 'WEEKLY' | 'MONTHLY' | 'YEARLY',
@@ -251,8 +257,9 @@ export async function collectProjectionEvents(params: {
     },
   });
 
-  plannedCount = plannedTransactions.length;
+  plannedCount = plannedTransactions.filter((p) => !isShared(p)).length;
   for (const p of plannedTransactions) {
+    if (isShared(p)) continue;
     const amount = Number(p.amount);
     // Filtrata per range di plannedDate a monte: mai null qui.
     if (p.accountId && ccIds.has(p.accountId)) {
@@ -280,8 +287,9 @@ export async function collectProjectionEvents(params: {
         ...(scopedAccountIds ? { accountId: { in: scopedAccountIds } } : {}),
       },
     });
-    suspendedCount = suspended.length;
+    suspendedCount = suspended.filter((x) => !isShared(x)).length;
     for (const s of suspended) {
+      if (isShared(s)) continue;
       const amount = Number(s.amount);
       // Un Sospeso su CC confluisce nel ciclo come le altre voci, non abbassa/alza
       // direttamente la liquidità proiettata.
@@ -295,7 +303,7 @@ export async function collectProjectionEvents(params: {
     }
   }
 
-  if (simulated && (!scopedAccountIds || (simulated.accountId && scopedAccountIds.includes(simulated.accountId)))) {
+  if (simulated && !isShared(simulated) && (!scopedAccountIds || (simulated.accountId && scopedAccountIds.includes(simulated.accountId)))) {
     if (simulated.accountId && ccIds.has(simulated.accountId)) {
       ccEvents.push({ cardId: simulated.accountId, date: simulated.date, signed: simulated.amount });
     } else {
@@ -310,7 +318,7 @@ export async function collectProjectionEvents(params: {
   // CREDIT_CARD ed è no-op se l'array non ne contiene nessuna).
   const ccAccountsForCharge = scopeId
     ? accounts.filter((a) => a.type === 'CREDIT_CARD' && (a.id === scopeId || a.linkedAccountId === scopeId))
-    : accounts;
+    : accounts.filter((a) => !sharedIds.has(a.id));
   for (const charge of projectCcCharges(ccAccountsForCharge, ccEvents, rangeStart, rangeEnd, now)) {
     projectedExpense += charge.amount;
     events.push({ date: charge.date, label: 'Addebito carta di credito', amount: charge.amount, type: 'EXPENSE', source: 'cc', accountId: charge.cardId });

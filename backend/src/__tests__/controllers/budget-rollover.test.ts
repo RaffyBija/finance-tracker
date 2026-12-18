@@ -13,6 +13,7 @@ vi.mock('../../utils/prisma', () => ({
   default: {
     budget: { findFirst: budgetFindFirst, findMany: budgetFindMany },
     category: { findMany: categoryFindMany },
+    account: { findMany: async () => [] },
     // Periodo di paga non configurato → PAY_PERIOD ricade sul mese.
     user: { findUnique: async () => null },
   },
