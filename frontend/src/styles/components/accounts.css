@@ -878,16 +878,9 @@
   white-space: nowrap;
 }
 
-/* "Uso del conto": quattro segmenti, etichette lunghe → testo più piccolo e a capo pulito */
+/* "Uso del conto": quattro segmenti (a 390px stanno su una riga), etichette lunghe → testo più piccolo e a capo pulito */
 .account-role-group > .btn-toggle {
   font-size: 0.8125rem;
   line-height: 1.25;
   padding: 0.5rem 0.375rem;
-}
-/* Su telefono 2×2: quattro colonne da ~80px spezzerebbero le etichette */
-@media (max-width: 540px) {
-  .account-role-group {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-  }
 }
