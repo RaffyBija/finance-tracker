@@ -165,7 +165,7 @@ export const getAccount = async (req: AuthRequest, res: Response) => {
 };
 
 // Uso del conto (AccountRole): assente = invariato/default, altrimenti uno dei tre valori.
-const ROLES = ['INCOME_BILLS', 'SPENDING', 'SAVINGS'];
+const ROLES = ['INCOME_BILLS', 'SPENDING', 'SAVINGS', 'SHARED'];
 const isValidRole = (role: unknown) => role === undefined || ROLES.includes(role as string);
 
 export const createAccount = async (req: AuthRequest, res: Response) => {

@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import prisma from './prisma';
 import { currentCycleWindow, cycleWindowFor, effectiveClosingDay, computeCycleDebt, nextBillingDate } from './billingCycle';
 
@@ -26,14 +27,39 @@ export type AccountBalance = {
   // Conto archiviato: incluso (lo storico e il patrimonio passano dai suoi
   // movimenti) ma escluso da viste "attive" (minimo per conto, carte del ritmo).
   archived?: boolean;
+  // Conto cointestato (role SHARED) o carta collegata a uno di essi: non è denaro
+  // personale. Fuori da liquidità, stime, budget personali e statistiche; contano
+  // solo i giroconti verso/da questi conti (vedi sharedTransferLegs).
+  shared?: boolean;
 };
+
+// Conti cointestati + carte collegate (PURA).
+export function sharedIdsOf(accounts: Array<{ id: string; type: string; role?: string | null; linkedAccountId: string | null }>): Set<string> {
+  const banks = new Set(accounts.filter((a) => a.type === 'BANK' && a.role === 'SHARED').map((a) => a.id));
+  return new Set([
+    ...banks,
+    ...accounts.filter((a) => a.type === 'CREDIT_CARD' && a.linkedAccountId && banks.has(a.linkedAccountId)).map((a) => a.id),
+  ]);
+}
+
+export async function loadSharedIds(userId: string): Promise<Set<string>> {
+  return sharedIdsOf(await prisma.account.findMany({
+    where: { userId },
+    select: { id: true, type: true, role: true, linkedAccountId: true },
+  }));
+}
+
+// Filtro Prisma "transazione non su un conto cointestato" (le transazioni senza
+// conto restano: NOT IN su colonna nullable le scarterebbe).
+export const notSharedWhere = (ids: Set<string>) =>
+  ids.size === 0 ? {} : { OR: [{ accountId: null }, { accountId: { notIn: [...ids] } }] };
 
 // Saldi calcolati per ogni conto dell'utente (stessa logica di account.controller,
 // centralizzata qui per riuso).
 export async function getAccountsWithBalances(userId: string): Promise<AccountBalance[]> {
   const accounts = await prisma.account.findMany({
     where: { userId },
-    select: { id: true, type: true, openingBalance: true, billingDay: true, closingDay: true, linkedAccountId: true, archivedAt: true },
+    select: { id: true, type: true, role: true, openingBalance: true, billingDay: true, closingDay: true, linkedAccountId: true, archivedAt: true },
   });
 
   if (accounts.length === 0) return [];
@@ -66,6 +92,7 @@ export async function getAccountsWithBalances(userId: string): Promise<AccountBa
       }),
   );
 
+  const shared = sharedIdsOf(accounts);
   return accounts.map((a) => {
     const ob = Number(a.openingBalance);
     let balance: number;
@@ -86,6 +113,7 @@ export async function getAccountsWithBalances(userId: string): Promise<AccountBa
       linkedAccountId: a.linkedAccountId,
       balance,
       archived: a.archivedAt !== null,
+      shared: shared.has(a.id),
     };
   });
 }
@@ -110,7 +138,7 @@ export async function getLiquidBalance(
   }
 
   return accts
-    .filter((a) => a.type !== 'CREDIT_CARD')
+    .filter((a) => a.type !== 'CREDIT_CARD' && !a.shared)
     .reduce((sum, a) => sum + a.balance, 0);
 }
 
@@ -130,10 +158,12 @@ export async function getLiquidBalance(
 export async function bankAccountScope(userId: string): Promise<{ accountId?: { in: string[] } }> {
   const accounts = await prisma.account.findMany({
     where: { userId },
-    select: { id: true, type: true },
+    select: { id: true, type: true, role: true },
   });
   if (accounts.length === 0) return {};
-  const bankIds = accounts.filter((a) => a.type === 'BANK').map((a) => a.id);
+  // Cointestati esclusi: i loro movimenti non sono personali (i giroconti verso di
+  // loro si aggiungono a parte con sharedTransferLegs).
+  const bankIds = accounts.filter((a) => a.type === 'BANK' && a.role !== 'SHARED').map((a) => a.id);
   return { accountId: { in: bankIds } };
 }
 
@@ -215,4 +245,22 @@ export function projectCcCharges(
   }
 
   return charges;
+}
+
+// Giroconti tra un conto personale e uno cointestato: per l'utente sono uscite
+// (quota versata) ed entrate (soldi ripresi) vere. Restituisce la gamba sul conto
+// PERSONALE, con il suo tipo (EXPENSE = versamento, INCOME = prelievo).
+export async function sharedTransferLegs(userId: string, dateFilter?: Prisma.DateTimeFilter) {
+  const shared = await loadSharedIds(userId);
+  if (shared.size === 0) return [];
+  const sharedLegs = await prisma.transaction.findMany({
+    where: { userId, transferId: { not: null }, accountId: { in: [...shared] }, ...(dateFilter ? { date: dateFilter } : {}) },
+    select: { transferId: true },
+  });
+  const ids = [...new Set(sharedLegs.map((t) => t.transferId!))];
+  if (ids.length === 0) return [];
+  return prisma.transaction.findMany({
+    where: { userId, transferId: { in: ids }, accountId: { notIn: [...shared] } },
+    select: { id: true, date: true, type: true, amount: true, accountId: true, description: true },
+  });
 }

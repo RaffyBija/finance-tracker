@@ -1,4 +1,5 @@
 import prisma from './prisma';
+import { loadSharedIds, notSharedWhere } from './balance';
 import { expandToCategoryLines } from './categoryContributions';
 import { addDays, daysBetween, startOfDay, type PayPeriodInfo, type PeriodRange } from './payPeriod';
 
@@ -33,6 +34,9 @@ export interface RhythmLine {
   icon: string | null;
   // Categoria occasionale per natura (regali, viaggi): mai tra le spese di sempre.
   occasional?: boolean;
+  // Spesa di un conto cointestato: non è dell'utente. Serve solo a capire quanta
+  // parte di un gruppo abituale è passata sul cointestato (vedi recentSplit).
+  shared?: boolean;
 }
 
 export interface UsualGroup {
@@ -106,6 +110,29 @@ const TOP_CATEGORIES = 5;
 export const RHYTHM_PERIODS = 6;
 const MIN_USUAL_PERIODS = 3;
 
+// Righe recenti per gruppo che decidono su quale conto pesa la sua spesa futura.
+export const RECENT_LINES = 5;
+
+// Ultime RECENT_LINES righe di un gruppo (PURA): quota personale (non cointestata)
+// e come quella quota si divide tra i conti personali (somma 1).
+export function recentSplit(lines: RhythmLine[], groupId: string): { personal: number; byAccount: Record<string, number> } {
+  const recent = lines
+    .filter((l) => groupOf(l).id === groupId)
+    .sort((a, b) => b.date.getTime() - a.date.getTime())
+    .slice(0, RECENT_LINES);
+  const total = recent.reduce((s, l) => s + l.amount, 0);
+  const mine = recent.filter((l) => !l.shared);
+  const mineTotal = mine.reduce((s, l) => s + l.amount, 0);
+  const byAccount: Record<string, number> = {};
+  if (mineTotal > 0) {
+    for (const l of mine) {
+      const acc = l.accountId ?? 'none';
+      byAccount[acc] = (byAccount[acc] ?? 0) + l.amount / mineTotal;
+    }
+  }
+  return { personal: total > 0 ? mineTotal / total : 1, byAccount };
+}
+
 const groupOf = (l: RhythmLine) => ({ id: l.categoryId ?? 'uncategorized', name: l.categoryName, color: l.color, icon: l.icon });
 
 // Categorie predefinite mai abituali (templateKey di utils/defaultCategories.ts).
@@ -146,7 +173,11 @@ export function estimateRhythm(
     }
     usualIds = new Set([...seen].filter(([, n]) => n >= valid.length - 1).map(([id]) => id));
   }
-  const lines = allLines.filter((l) => !l.occasional && (!usualIds || usualIds.has(groupOf(l).id)));
+  // Righe dei gruppi abituali, cointestate comprese (servono solo a recentSplit e
+  // alle mediane per gruppo, poi scalate); `mine` = solo le spese dell'utente.
+  const groupLines = allLines.filter((l) => !l.occasional && (!usualIds || usualIds.has(groupOf(l).id)));
+  const lines = groupLines.filter((l) => !l.shared);
+  const myAll = allLines.filter((l) => !l.shared);
 
   const periodStats: RhythmPeriodStat[] = valid.map((p) => {
     const days = Math.max(1, daysBetween(p.start, p.end));
@@ -177,9 +208,14 @@ export function estimateRhythm(
     const rates = periodStats.map((p) => p.spent / p.days);
     const groups = new Map<string, ReturnType<typeof groupOf>>();
     for (const p of valid) for (const l of inPeriod(p)) if (!l.occasional && (!usualIds || usualIds.has(groupOf(l).id))) groups.set(groupOf(l).id, groupOf(l));
+    // Mediana del gruppo (cointestato compreso) × quota che l'utente paga ADESSO di
+    // tasca sua (ultime righe): se la spesa passa sul cointestato, la stima scende.
+    const recentLines = groupLines.filter((l) => l.date < tomorrow);
+    const splits = new Map([...groups.keys()].map((id) => [id, recentSplit(recentLines, id)]));
     const groupDaily = new Map([...groups.keys()].map((id) => [
       id,
-      median(valid.map((p, i) => inPeriod(p).filter((l) => groupOf(l).id === id).reduce((s, l) => s + l.amount, 0) / periodStats[i].days)),
+      splits.get(id)!.personal
+        * median(valid.map((p, i) => inPeriod(p).filter((l) => groupOf(l).id === id).reduce((s, l) => s + l.amount, 0) / periodStats[i].days)),
     ]));
     dailyRate = [...groupDaily.values()].reduce((s, v) => s + v, 0);
     // La somma delle mediane può uscire dalla fascia dei periodi: la fascia la contiene.
@@ -197,7 +233,7 @@ export function estimateRhythm(
       })
       .filter((g) => g.usual >= 1)
       .sort((a, b) => b.remaining - a.remaining || b.usual - a.usual);
-    const allSpentNow = allLines.filter((l) => inRange(l, currentStart, tomorrow)).reduce((s, l) => s + l.amount, 0);
+    const allSpentNow = myAll.filter((l) => inRange(l, currentStart, tomorrow)).reduce((s, l) => s + l.amount, 0);
     usual = {
       groups: usualGroups,
       remaining: round2(usualGroups.reduce((s, g) => s + g.remaining, 0)),
@@ -237,6 +273,23 @@ export function estimateRhythm(
   }
   if (baseTotal > 0) {
     for (const k of Object.keys(shareByAccount)) shareByAccount[k] = shareByAccount[k] / baseTotal;
+  }
+  // Con le spese di sempre la quota per conto segue DOVE si paga ADESSO ogni gruppo
+  // (ultime RECENT_LINES righe personali, pesate col solito del gruppo): se la spesa
+  // passa da PostePay a un'altra carta, la stima si sposta subito, non dopo 6 periodi.
+  if (basis === 'periods' && usual && usual.groups.length > 0) {
+    const recentLines = groupLines.filter((l) => l.date < addDays(today, 1));
+    const total = usual.groups.reduce((s, g) => s + g.usual, 0);
+    const shares: Record<string, number> = {};
+    for (const g of usual.groups) {
+      for (const [acc, f] of Object.entries(recentSplit(recentLines, g.id).byAccount)) {
+        shares[acc] = (shares[acc] ?? 0) + (g.usual / total) * f;
+      }
+    }
+    if (total > 0 && Object.keys(shares).length > 0) {
+      for (const k of Object.keys(shareByAccount)) delete shareByAccount[k];
+      Object.assign(shareByAccount, shares);
+    }
   }
 
   const topCategories: RhythmCategory[] = Array.from(byCat.values())
@@ -295,10 +348,13 @@ export async function loadClassifiedExpenses(
   userId: string,
   from: Date,
   to: Date,
-  // null = utente senza conti (nessun filtro). Con conti, le transazioni SENZA
-  // conto restano fuori di proposito: come in getLiquidBalance/bankAccountScope.
-  accountIds: string[] | null,
+  // null = tutti i conti personali (cointestati e loro carte esclusi; le
+  // transazioni senza conto restano). Con una lista, esattamente quei conti: le
+  // transazioni SENZA conto restano fuori di proposito (getLiquidBalance).
+  // 'all' = proprio tutto (budget di un conto cointestato: filtra il chiamante).
+  accountIds: string[] | null | 'all',
 ): Promise<ClassifiedExpenseLine[]> {
+  const shared = accountIds === null ? await loadSharedIds(userId) : new Set<string>();
   const [txns, paidPlanned, plans, categories] = await Promise.all([
     prisma.transaction.findMany({
       where: {
@@ -306,7 +362,8 @@ export async function loadClassifiedExpenses(
         type: 'EXPENSE',
         transferId: null,
         date: { gte: from, lte: to },
-        ...(accountIds ? { accountId: { in: accountIds } } : {}),
+        ...(Array.isArray(accountIds) ? { accountId: { in: accountIds } } : {}),
+        AND: [notSharedWhere(shared)],
         OR: [{ categoryId: null }, { category: { isSystem: false } }],
       },
       include: { category: true, items: { include: { category: true } } },
@@ -381,7 +438,14 @@ export async function loadSpendingRhythm(
       select: { date: true },
     }),
   ]);
-  const lines: RhythmLine[] = expenses.filter((l) => l.kind === 'variable');
+  // Spese dei cointestati fuori scope: solo per capire quanto di un gruppo abituale
+  // ora passa da lì (marcate shared, mai contate come spesa dell'utente).
+  const shared = [...(await loadSharedIds(userId))].filter((id) => !accountIds || !accountIds.includes(id));
+  const sharedLines = shared.length === 0 ? [] : await loadClassifiedExpenses(userId, from, now, shared);
+  const lines: RhythmLine[] = [
+    ...expenses.filter((l) => l.kind === 'variable'),
+    ...sharedLines.filter((l) => l.kind === 'variable').map((l) => ({ ...l, shared: true })),
+  ];
 
   // Il primo movimento assoluto (anche fuori finestra) marca l'inizio dei dati.
   const activityDates = [...(firstTxn ? [firstTxn.date] : []), ...activity.map((t) => t.date)];

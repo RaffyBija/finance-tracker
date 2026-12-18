@@ -4,7 +4,7 @@ import { Response } from 'express';
 import prisma from '../utils/prisma';
 import { AuthRequest } from '../types';
 import { analyticsCache } from '../utils/analyticsCache';
-import { getAccountsWithBalances, getLiquidBalance, projectCcCharges, bankAccountScope, type CcEvent } from '../utils/balance';
+import { getAccountsWithBalances, getLiquidBalance, projectCcCharges, bankAccountScope, loadSharedIds, notSharedWhere, sharedTransferLegs, type CcEvent } from '../utils/balance';
 import { expandToCategoryLines } from '../utils/categoryContributions';
 import { listOccurrenceDates, countOccurrences } from '../utils/occurrences';
 import { dayKey, buildProjectedPoints, buildRhythmEvents, collectProjectionEvents } from '../utils/projection';
@@ -35,14 +35,17 @@ export const getSummary = async (req: AuthRequest, res: Response) => {
     const where: Prisma.TransactionWhereInput = { userId, transferId: null, ...(await bankAccountScope(userId)) };
     if (Object.keys(dateFilter).length > 0) where.date = dateFilter;
 
-    const [totalIncome, totalExpense, transactionCount] = await Promise.all([
+    const [totalIncome, totalExpense, transactionCount, sharedLegs] = await Promise.all([
       prisma.transaction.aggregate({ where: { ...where, type: 'INCOME' }, _sum: { amount: true } }),
       prisma.transaction.aggregate({ where: { ...where, type: 'EXPENSE' }, _sum: { amount: true } }),
       prisma.transaction.count({ where }),
+      sharedTransferLegs(userId, Object.keys(dateFilter).length > 0 ? dateFilter : undefined),
     ]);
 
-    const income  = Number(totalIncome._sum.amount  || 0);
-    const expense = Number(totalExpense._sum.amount || 0);
+    // Giroconti verso/da conti cointestati: la quota versata è un'uscita personale.
+    const legSum = (type: string) => sharedLegs.filter((t) => t.type === type).reduce((s, t) => s + Number(t.amount), 0);
+    const income  = Number(totalIncome._sum.amount  || 0) + legSum('INCOME');
+    const expense = Number(totalExpense._sum.amount || 0) + legSum('EXPENSE');
 
     res.json({
       income,
@@ -81,13 +84,17 @@ export const getCategoryStats = async (req: AuthRequest, res: Response) => {
     };
     if (Object.keys(dateFilter).length > 0) where.date = dateFilter;
     if (type === 'INCOME' || type === 'EXPENSE') where.type = type;
+    // Cointestati fuori: al loro posto la quota versata (giroconti), voce a sé.
+    const shared = await loadSharedIds(userId);
+    where.AND = [notSharedWhere(shared)];
 
-    const [transactions, allCategories] = await Promise.all([
+    const [transactions, allCategories, sharedLegs] = await Promise.all([
       prisma.transaction.findMany({
         where,
         include: { category: true, items: { include: { category: true } } },
       }),
       prisma.category.findMany({ where: { userId }, select: { id: true, name: true, color: true, icon: true, parentId: true } }),
+      sharedTransferLegs(userId, Object.keys(dateFilter).length > 0 ? dateFilter : undefined),
     ]);
     const catById = new Map(allCategories.map((c) => [c.id, c]));
     const macroOf = (id: string | null) => {
@@ -116,6 +123,17 @@ export const getCategoryStats = async (req: AuthRequest, res: Response) => {
         stat.count += 1;
       });
     });
+
+    for (const t of sharedLegs) {
+      if ((type === 'INCOME' || type === 'EXPENSE') && t.type !== type) continue;
+      const key = `shared-${t.type}`;
+      if (!categoryMap.has(key)) {
+        categoryMap.set(key, { categoryId: null, categoryName: 'Conti cointestati', categoryColor: '#78716c', type: t.type, total: 0, count: 0 });
+      }
+      const stat = categoryMap.get(key);
+      stat.total += Number(t.amount);
+      stat.count += 1;
+    }
 
     res.json(Array.from(categoryMap.values()).sort((a, b) => b.total - a.total));
   } catch (error) {
@@ -163,10 +181,15 @@ export const getMonthlyTrend = async (req: AuthRequest, res: Response) => {
     const startDate = new Date();
     startDate.setMonth(startDate.getMonth() - monthsCount);
 
-    const transactions = await prisma.transaction.findMany({
-      where: { userId, date: { gte: startDate }, transferId: null, ...(await bankAccountScope(userId)) },
-      orderBy: { date: 'asc' },
-    });
+    const [plain, sharedLegs] = await Promise.all([
+      prisma.transaction.findMany({
+        where: { userId, date: { gte: startDate }, transferId: null, ...(await bankAccountScope(userId)) },
+        orderBy: { date: 'asc' },
+      }),
+      sharedTransferLegs(userId, { gte: startDate }),
+    ]);
+    // Più i giroconti verso/da cointestati (quota personale versata o ripresa).
+    const transactions = [...plain, ...sharedLegs];
 
     const monthlyData = new Map<string, any>();
 
@@ -273,8 +296,13 @@ export const getProjectedBalance = async (req: AuthRequest, res: Response) => {
     // del ciclo (projectCcCharges). Nel ramo per-conto (scopeId) la logica resta invariata.
     const ccIds = new Set(accounts.filter((a) => a.type === 'CREDIT_CARD').map((a) => a.id));
     const ccEvents: CcEvent[] = [];
+    // Vista globale = denaro personale: fuori cointestati e loro carte (come collectProjectionEvents).
+    const sharedIds = scopeId ? new Set<string>() : new Set(accounts.filter((a) => a.shared).map((a) => a.id));
+    const isShared = (r: { accountId: string | null; ccAccountId?: string | null }) =>
+      (!!r.accountId && sharedIds.has(r.accountId)) || (!!r.ccAccountId && sharedIds.has(r.ccAccountId));
 
     for (const rec of recurringTransactions) {
+      if (isShared(rec)) continue;
       const rule = {
         frequency:  rec.frequency as 'WEEKLY' | 'MONTHLY' | 'YEARLY',
         dayOfMonth: rec.dayOfMonth,
@@ -313,9 +341,10 @@ export const getProjectedBalance = async (req: AuthRequest, res: Response) => {
       },
     });
 
-    let plannedCount = plannedTransactions.length;
+    const ownPlanned = plannedTransactions.filter((p) => !isShared(p));
+    let plannedCount = ownPlanned.length;
 
-    for (const p of plannedTransactions) {
+    for (const p of ownPlanned) {
       // Pianificata addebitata su CC (solo proiezione globale) → confluisce nel ciclo
       if (!scopeId && p.accountId && ccIds.has(p.accountId)) {
         const amount = Number(p.amount);
@@ -333,7 +362,7 @@ export const getProjectedBalance = async (req: AuthRequest, res: Response) => {
     //   proiezione non è ottimistica né conta due volte. Solo nella proiezione globale:
     //   per-conto BANK il debito CC non è dovuto da questo saldo.
     if (!scopeId) {
-      for (const charge of projectCcCharges(accounts, ccEvents, rangeStart, rangeEnd, now)) {
+      for (const charge of projectCcCharges(accounts.filter((a) => !a.shared), ccEvents, rangeStart, rangeEnd, now)) {
         projectedExpense += charge.amount;
       }
     }
@@ -454,7 +483,8 @@ export const getProjectionSeries = async (req: AuthRequest, res: Response) => {
     //   linea standard (che resta invariata).
     let rhythmResult: object | null = null;
     if (withRhythm) {
-      const scopeAccountIds = accounts.length > 0 ? accounts.map((a) => a.id) : null;
+      // Globale = solo denaro personale (cointestati fuori); per-conto: tutto il conto.
+      const scopeAccountIds = accounts.length > 0 ? accounts.filter((a) => scopeId || !a.shared).map((a) => a.id) : null;
       const rhythmStats = await loadSpendingRhythm(userId, payPeriod, scopeAccountIds, now);
       const appliedRate = overrideRate ?? rhythmStats.dailyRate;
       const rateEvents = (rate: number) => buildRhythmEvents({
@@ -506,7 +536,7 @@ export const getProjectionSeries = async (req: AuthRequest, res: Response) => {
     //   sottrae proprio il netto di oggi per ottenere il saldo di ieri.
     const histEnd = new Date(rangeStart);
     histEnd.setHours(23, 59, 59, 999);
-    const bankIds = accounts.filter((a) => a.type === 'BANK').map((a) => a.id);
+    const bankIds = accounts.filter((a) => a.type === 'BANK' && !a.shared).map((a) => a.id);
     // NB: qui NON si filtra `transferId: null`. Questa query ricostruisce il saldo
     // reale all'indietro a partire da currentBalance (getAccountsWithBalances), che
     // include i trasferimenti: per coerenza il netto storico deve includerli anch'esso.
@@ -666,7 +696,8 @@ export const getNetWorthSeries = async (req: AuthRequest, res: Response) => {
     const firstMonthStart = new Date(now.getFullYear(), now.getMonth() - (months - 1), 1);
     firstMonthStart.setHours(0, 0, 0, 0);
 
-    const bankAccounts = accounts.filter((a) => a.type === 'BANK');
+    // Cointestati fuori: il patrimonio è personale (coerente con getLiquidBalance).
+    const bankAccounts = accounts.filter((a) => a.type === 'BANK' && !a.shared);
     const bankIds = bankAccounts.map((a) => a.id);
     const where: Prisma.TransactionWhereInput = { userId, date: { gte: firstMonthStart } };
     // Con conti presenti filtra ai soli BANK. Se l'utente ha SOLO carte (nessun
@@ -744,7 +775,7 @@ export const getNetWorthByAccount = async (req: AuthRequest, res: Response) => {
 
     const now = new Date();
     const balances = await getAccountsWithBalances(userId);
-    const bankBalances = balances.filter((a) => a.type === 'BANK');
+    const bankBalances = balances.filter((a) => a.type === 'BANK' && !a.shared);
 
     // Nome/colore (etichetta legenda) e createdAt (ancora openingBalance) non sono
     // in AccountBalance: lookup separato.

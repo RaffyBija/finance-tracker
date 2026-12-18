@@ -13,6 +13,7 @@ import { apiError } from '../../utils/apiError';
 import { usePayPeriod } from '../../hooks/useAnalytics';
 import { formatDayMonth } from '../../utils/date';
 import { budgetFormChanged } from '../../utils/budget';
+import { useAccounts } from '../../hooks/useAccounts';
 import { addDays, endOfMonth, endOfWeek, endOfYear, startOfMonth, startOfWeek, startOfYear } from 'date-fns';
 
 // Finestra del periodo corrente per il budget, calcolata lato client solo per l'anteprima
@@ -65,11 +66,14 @@ export default function BudgetFormModal({
     name: '',
     amount: 0,
     categoryId: '',
+    accountId: '',
     period: 'MONTHLY',
     rollover: 'NONE',
     startDate: '',
     endDate: '',
   });
+  const { data: accounts = [] } = useAccounts();
+  const sharedAccounts = accounts.filter((a) => a.type === 'BANK' && a.role === 'SHARED');
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -79,6 +83,7 @@ export default function BudgetFormModal({
         name: editingItem.name,
         amount: Number(editingItem.amount),
         categoryId: editingItem.categoryId || '',
+        accountId: editingItem.accountId || '',
         period: editingItem.period,
         rollover: editingItem.rollover ?? 'NONE',
         startDate: editingItem.startDate.split('T')[0],
@@ -89,6 +94,7 @@ export default function BudgetFormModal({
         name: '',
         amount: 0,
         categoryId: '',
+        accountId: '',
         period: 'MONTHLY',
         rollover: 'NONE',
         startDate: '',
@@ -208,6 +214,27 @@ export default function BudgetFormModal({
             <FieldError message={errors.categoryId} />
           </div>
         </div>
+
+        {(sharedAccounts.length > 0 || formData.accountId) && (
+          <div className="form-group">
+            <label className="form-label">Spese di</label>
+            <select
+              value={formData.accountId ?? ''}
+              onChange={(e) => setFormData({ ...formData, accountId: e.target.value })}
+              className="form-select"
+            >
+              <option value="">I tuoi conti</option>
+              {sharedAccounts.map((a) => (
+                <option key={a.id} value={a.id}>{a.name} (cointestato)</option>
+              ))}
+            </select>
+            <p className="form-help">
+              {formData.accountId
+                ? 'Conta solo le spese di questo conto e delle sue carte.'
+                : 'Conta le tue spese, esclusi i conti cointestati.'}
+            </p>
+          </div>
+        )}
 
         <p className="form-help">
           Un budget è un tetto sulla <strong>spesa variabile</strong>. Ricorrenti, pianificate e rate sono

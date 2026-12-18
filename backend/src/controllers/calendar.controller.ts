@@ -2,7 +2,7 @@ import { clampInt } from '../utils/queryParams';
 import { Response } from 'express';
 import prisma from '../utils/prisma';
 import { AuthRequest } from '../types';
-import { bankAccountScope } from '../utils/balance';
+import { bankAccountScope, sharedTransferLegs } from '../utils/balance';
 
 // Returns all dates a recurring transaction falls on within [monthStart, effectiveEnd]
 function getRecurringDatesInMonth(
@@ -96,10 +96,14 @@ export const getCalendarEvents = async (req: AuthRequest, res: Response) => {
     // da syncCyclePlanned) ha invece accountId sul conto BANK collegato, quindi
     // resta incluso correttamente, alla sua data di billing.
     const ccScope = await bankAccountScope(userId);
+    // I cointestati sono fuori dallo scope; i giroconti verso/da loro restano come
+    // movimenti personali veri (quota versata), altrimenti il saldo giornaliero devia.
+    const legIds = (await sharedTransferLegs(userId)).map((t) => t.id);
+    const realTx = legIds.length > 0 ? { OR: [{ transferId: null }, { id: { in: legIds } }] } : { transferId: null };
 
     const [transactions, plannedTransactions, recurringTransactions, openingBalanceRows] = await Promise.all([
       prisma.transaction.findMany({
-        where: { userId, date: { gte: monthStart, lte: monthEnd }, transferId: null, ...ccScope },
+        where: { userId, date: { gte: monthStart, lte: monthEnd }, ...realTx, ...ccScope },
         include: {
           category: { select: { id: true, name: true, color: true, icon: true } },
           items: { select: { category: { select: { name: true } } } },
@@ -123,7 +127,7 @@ export const getCalendarEvents = async (req: AuthRequest, res: Response) => {
       }),
       prisma.transaction.groupBy({
         by: ['type'],
-        where: { userId, date: { lt: monthStart }, transferId: null, ...ccScope },
+        where: { userId, date: { lt: monthStart }, ...realTx, ...ccScope },
         _sum: { amount: true },
       }),
     ]);

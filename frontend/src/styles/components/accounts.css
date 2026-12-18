@@ -878,7 +878,7 @@
   white-space: nowrap;
 }
 
-/* "Uso del conto": tre segmenti, etichette lunghe → testo più piccolo e a capo pulito */
+/* "Uso del conto": quattro segmenti (a 390px stanno su una riga), etichette lunghe → testo più piccolo e a capo pulito */
 .account-role-group > .btn-toggle {
   font-size: 0.8125rem;
   line-height: 1.25;
